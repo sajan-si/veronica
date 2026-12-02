@@ -193,7 +193,8 @@ test("the photo API turns the model transcription into a deterministic grade", a
       '"@/lib/labelColumns.mjs"',
       JSON.stringify(new URL("../lib/labelColumns.mjs", import.meta.url).href),
     )
-    .replace('"formidable"', JSON.stringify(import.meta.resolve("formidable")));
+    .replace('"formidable"', JSON.stringify(import.meta.resolve("formidable")))
+    .replace('"sharp"', JSON.stringify(import.meta.resolve("sharp")));
   const { default: handler } = await import(
     "data:text/javascript;base64," + Buffer.from(source).toString("base64")
   );
@@ -206,9 +207,11 @@ test("the photo API turns the model transcription into a deterministic grade", a
     };
     const completion = (data) => Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] });
     const form = new FormData();
+    const { default: sharp } = await import("sharp");
+    const png = await sharp({ create: { width: 400, height: 300, channels: 3, background: "white" } }).png().toBuffer();
     form.append(
       "image",
-      new Blob([Uint8Array.from([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }),
+      new Blob([png], { type: "image/png" }),
       "example.png",
     );
     const http = new Request("http://localhost/api/analyzeImage", { method: "POST", body: form });
@@ -220,9 +223,10 @@ test("the photo API turns the model transcription into a deterministic grade", a
         assert.deepEqual(request.response_format.json_schema.schema.properties.nutrition, labelSchema);
         if (++attempts === 1) {
           if (first === "success") return completion(transcription);
-          if (first === "empty panel") return completion({ ...transcription, nutrition: { columns: [] }, ingredients: ["cocoa"] });
+          if (first === "empty panel") return completion({ ...transcription, nutrition: { columns: [], panel_box: [100, 100, 800, 800] }, ingredients: ["cocoa"] });
           return Response.json({ error: { code: "json_validate_failed" } }, { status: 400 });
         }
+        if (first === "empty panel") assert.match(request.messages[0].content[1].image_url.url, /^data:image\/jpeg;base64,/);
         assert.equal(request.temperature, 0);
         assert.equal(request.response_format.json_schema.name, "nutrition_transcription");
         return completion(transcription);
@@ -242,7 +246,10 @@ test("the photo API turns the model transcription into a deterministic grade", a
       assert.equal(res.body.data.nutrition_score.grade, "E");
       assert.equal(res.body.data.nutrition.energy_kj, 2160);
       assert.equal(res.body.data.nutrition_panel.columns.length, 3);
-      if (first === "empty panel") assert.deepEqual(res.body.data.ingredients, ["cocoa"]);
+      if (first === "empty panel") {
+        assert.deepEqual(res.body.data.ingredients, ["cocoa"]);
+        assert.equal(res.body.data.nutrition_crop_used, true);
+      }
     }
   } finally {
     globalThis.fetch = originalFetch;

@@ -374,14 +374,14 @@ export default function ProductSummary({
       <div className="mx-auto w-full px-1.5 sm:max-w-3xl sm:px-5">
         <div className="overflow-hidden rounded-2xl border border-white/70 bg-white/60 shadow-[0_12px_34px_rgba(15,23,42,.07)] backdrop-blur-xl sm:rounded-[1.75rem]">
           <div className="p-3.5 sm:p-6">
-            <div className="flex items-start gap-3">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
               <ProductThumbnail imageUrl={imageFrontUrl} />
 
               <div className="min-w-0 flex-1">
                 <p className="text-[10px] font-bold uppercase tracking-[.14em] text-emerald-700">
                   Analysis complete
                 </p>
-                <h1 className="mt-1 line-clamp-2 text-lg font-semibold leading-tight tracking-[-.03em] text-slate-950 sm:text-2xl">
+                <h1 className="mt-1 break-words text-lg font-semibold leading-tight tracking-[-.03em] text-slate-950 sm:text-2xl">
                   {visibleName || (aiData.nutrition_panel?.columns?.length ? "Scanned food label" : "Unknown product")}
                 </h1>
                 {aiData.product_category && aiData.product_category !== "Unknown" && (
@@ -391,7 +391,7 @@ export default function ProductSummary({
                 )}
               </div>
 
-              <div className={`shrink-0 rounded-2xl ${gradeColor} px-3 py-2.5 text-right text-white`}>
+              <div className={`col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl ${gradeColor} px-3 py-2.5 text-white sm:col-span-1 sm:block sm:text-right`}>
                 <p className="text-[8px] font-bold uppercase tracking-[.12em] text-emerald-100">
                   Nutrition grade
                 </p>

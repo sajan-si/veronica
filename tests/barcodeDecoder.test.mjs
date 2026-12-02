@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import zxing from '@zxing/library';
+const {
   BarcodeFormat,
   BinaryBitmap,
   DecodeHintType,
   HybridBinarizer,
   MultiFormatReader,
   RGBLuminanceSource,
-} from '@zxing/library';
+} = zxing;
 
 test('ZXing decodes an EAN-13 grocery barcode using the scanner format hints', () => {
   const barcode = '8901234567890';
