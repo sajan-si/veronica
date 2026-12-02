@@ -194,7 +194,9 @@ test("the photo API turns the model transcription into a deterministic grade", a
       JSON.stringify(new URL("../lib/labelColumns.mjs", import.meta.url).href),
     )
     .replace('"formidable"', JSON.stringify(import.meta.resolve("formidable")))
-    .replace('"sharp"', JSON.stringify(import.meta.resolve("sharp")));
+    .replace('"sharp"', JSON.stringify(import.meta.resolve("sharp")))
+    .replace('"@/lib/labelOcr.mjs"', JSON.stringify(new URL("../lib/labelOcr.mjs", import.meta.url).href))
+    .replace('"@/lib/ocrEvidence.mjs"', JSON.stringify(new URL("../lib/ocrEvidence.mjs", import.meta.url).href));
   const { default: handler } = await import(
     "data:text/javascript;base64," + Buffer.from(source).toString("base64")
   );

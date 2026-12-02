@@ -1,4 +1,6 @@
 import { analyzeLabelColumns, labelSchema } from "@/lib/labelColumns.mjs";
+import { preprocessLabel, extractLabelEvidence } from "@/lib/labelOcr.mjs";
+import { inspectEvidence, reconcileEvidence } from "@/lib/ocrEvidence.mjs";
 
 export const config = {
   api: {
@@ -204,7 +206,9 @@ export default async function handler(req, res) {
       });
     }
 
-    const imageBuffer = await fs.promises.readFile(imagePath);
+    const originalBuffer = await fs.promises.readFile(imagePath);
+    const prepared = await preprocessLabel(originalBuffer);
+    const imageBuffer = prepared.buffer;
 
     let profile = {};
 
@@ -330,7 +334,7 @@ Return data matching the supplied JSON schema.
 `;
 
     const imageDataUrl =
-      `data:${imageFile.mimetype || "image/jpeg"};base64,${imageBuffer.toString("base64")}`;
+      `data:${prepared.changed ? "image/png" : imageFile.mimetype || "image/jpeg"};base64,${imageBuffer.toString("base64")}`;
 
     const request = {
       model: MODEL_NAME,
@@ -391,18 +395,23 @@ Return data matching the supplied JSON schema.
     let provider = "groq";
     let nutritionCropUsed = false;
     let label = data?.is_food_product ? analyzeLabelColumns(data, data.nutrition) : null;
+    const initialPanel = data?.nutrition;
+    const evidenceCrop = data?.is_food_product && !prepared.blank ? await cropNutritionPanel(imageBuffer, initialPanel?.panel_box) : null;
+    const evidence = data?.is_food_product && !prepared.blank ? await extractLabelEvidence(evidenceCrop ? Buffer.from(evidenceCrop.split(",")[1], "base64") : imageBuffer) : {basis:null,cells:{},text:""};
+    const crossCheck = inspectEvidence(initialPanel, evidence);
+    let retryPanel = null;
     const formatError = response.status === 400 && (result?.error?.code === "json_validate_failed" ||
       /failed to generate json/i.test(result?.error?.message || ""));
-    if (formatError || (response.ok && !data) || label?.nutrition_validation.status === "needs_verification" || (!response.ok && fallbackKey && fallbackModel)) {
+    if (formatError || (response.ok && !data) || label?.nutrition_validation.status === "needs_verification" || (!response.ok && fallbackKey && fallbackModel) || crossCheck.conflicts.length > 0 || (prepared.changed && data?.is_food_product && !label?.nutrition_score?.grade)) {
       // A second, smaller request reads the nutrition table in isolation. Keep the
       // original analysis if the second transcription also needs verification.
-      const crop = await cropNutritionPanel(imageBuffer, data?.nutrition?.panel_box);
+      const crop = evidenceCrop || await cropNutritionPanel(imageBuffer, data?.nutrition?.panel_box);
       const focusedRequest = {
         ...request,
         temperature: 0,
         messages: [{ role: "user", content: [
           { type: "text", text: `Read only the printed nutrition table. Return is_food_product false for a non-food image. Use the visible product name or "Unknown product" and a simple category such as Snacks, Biscuits or Beverages only when supported.
-Re-read the photo and select one printed quantity basis yourself. Prefer a legible per 100 g or per 100 ml column. If only per-serving quantities are usable, choose that column and copy the printed metric serving size. Copy the selected quantity column with its actual heading and also transcribe other legible quantity columns separately, so their values can be cross-checked. Never use %RDA or %DV as a nutrient quantity. On paragraph-style labels, a heading applies to the nutrient amounts following it until the next heading. A serving size printed above a per-100-g paragraph does not change its basis. Copy the printed value and unit for each nutrient, including units supplied by row headings. Never infer or convert values. Use null for unreadable cells and an empty columns array only if no quantity column is legible.` },
+Re-read the photo and select one printed quantity basis yourself. Prefer a legible per 100 g or per 100 ml column. If only per-serving quantities are usable, choose that column and copy the printed metric serving size. Copy the selected quantity column with its actual heading and also transcribe other legible quantity columns separately, so their values can be cross-checked. Never use %RDA or %DV as a nutrient quantity. On paragraph-style labels, a heading applies to the nutrient amounts following it until the next heading. A serving size printed above a per-100-g paragraph does not change its basis. Copy the printed value and unit for each nutrient, including units supplied by row headings. Never infer or convert values. Use null for unreadable cells and an empty columns array only if no quantity column is legible. Read total sugars and added sugars separately. Re-read each digit rather than estimating from other nutrients.` },
           { type: "image_url", image_url: { url: crop || imageDataUrl } },
         ] }],
         response_format: { type: "json_schema", json_schema: {
@@ -431,6 +440,7 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
         }
       }
       const recovered = focused?.data;
+      retryPanel = recovered?.is_food_product ? recovered.nutrition : null;
       if (recovered && !data) {
         ({ response, result } = focused);
         data = { ingredients: [], major_ingredients: [], harmful_ingredients: [], ingredient_explanations: [],
@@ -486,7 +496,21 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
       });
     }
 
+    const reconciliation = reconcileEvidence(initialPanel || data.nutrition, retryPanel, evidence);
+    if (reconciliation.conflicts.length && initialPanel) {
+      // Preserve the original extraction except where an independent reading
+      // confirms the targeted retry; unresolved values stay unknown.
+      label = analyzeLabelColumns(data, reconciliation.panel);
+    }
     Object.assign(data, label);
+    data.nutrition_confidence = reconciliation.confidence;
+    data.nutrition_crosscheck = {
+      checked: reconciliation.conflicts.length > 0 || crossCheck.confirmed.length > 0,
+      confirmed_fields: [...new Set([...crossCheck.confirmed, ...reconciliation.resolved])],
+      corrected_fields: reconciliation.resolved,
+      disputed_fields: reconciliation.unresolved,
+      preprocessed: prepared.changed,
+    };
     data.transcription_provider = provider;
     data.nutrition_crop_used = nutritionCropUsed;
     data.ingredients_source =

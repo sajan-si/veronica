@@ -427,6 +427,11 @@ export default function ProductSummary({
             )}
 
             <NutritionGrade score={score} product={aiData} name={visibleName} />
+            {aiData.nutrition_crosscheck && (
+              <p className="mt-2 text-xs text-slate-600">
+                {aiData.nutrition_crosscheck.disputed_fields?.length ? "Some nutrient readings disagreed and were excluded from the calculation." : aiData.nutrition_crosscheck.checked ? "Some nutrient values were cross-checked by independent OCR." : "Nutrition values are from a single transcription; independent OCR could not confirm them."}
+              </p>
+            )}
 
             {aiData.nutrition_validation?.status === "needs_verification" && (
               <div className="mt-3 rounded-xl bg-amber-50 px-3 py-3">
