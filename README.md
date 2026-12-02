@@ -75,3 +75,7 @@ Vision now returns literal named nutrient text per printed column, not structure
 ### OCR benchmark protocol
 
 Use identical, consented label photos for Qwen, Tesseract and PaddleOCR, and retain each raw transcription. Create a JSON file with one entry per image using the input format documented in `scripts/benchmarkOcr.mjs`. Hand-transcribe the reference values and basis independently; set absent fields to null. Run `node scripts/benchmarkOcr.mjs results.json` to compare exact numeric extraction, basis correctness, missing quantities and invented values. Include at least 50 diverse real photos, multi-column and paragraph labels, and unreadable fields before choosing a replacement. Report each engine's sample count and runtime separately; missing results are not evidence of success. The script evaluates saved transcriptions and does not itself run PaddleOCR or call a paid model.
+
+### Energy-density badges
+
+Quick view displays Low/Moderate/High for energy in kcal or kJ. Veronica's display-only thresholds are ≤100, >100–250 and >250 kcal per 100 g; for volume-based labels, ≤20, >20–50 and >50 kcal per 100 ml. Serving quantities are normalized only when a positive metric serving size is available. Unknown basis, conflicting energy units and unsupported beverage mass-to-volume conversion suppress the badge. These are heuristic energy-density bands, not official nutrition claims or Nutri-Score thresholds. The underlying nutrition score is unchanged.

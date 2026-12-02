@@ -2,6 +2,7 @@
 
 import { explainGrade } from "../../lib/gradeExplanation.mjs";
 import NutritionGrade from "./NutritionGrade";
+import { energyDensityStatus } from "../../lib/energyDensity.mjs";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useUser } from "@clerk/nextjs";
@@ -470,7 +471,8 @@ export default function ProductSummary({
 
               <div className="mt-3 grid grid-cols-2 gap-2">
                 {topNutrition.map(([label, key, value, unit]) => {
-                  const status = statusFor(key, value);
+                  const isEnergy = key === "calories" || key === "energy_kj";
+                  const status = isEnergy ? energyDensityStatus(nutrition, aiData.nutrition_score?.category) : statusFor(key, value);
 
                   return (
                     <div
@@ -482,8 +484,10 @@ export default function ProductSummary({
                           {label}
                         </p>
 
-                        {key !== "calories" && key !== "energy_kj" && (
+                        {status && (
                           <span
+                            title={isEnergy ? status.description : undefined}
+                            aria-label={isEnergy ? status.description : undefined}
                             className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold uppercase ${toneBadge[status.tone]}`}
                           >
                             {status.label}
@@ -496,6 +500,7 @@ export default function ProductSummary({
                           <span className="shrink-0 text-[10px] text-slate-400">{unit}</span>
                         )}
                       </p>
+                      {isEnergy && status && <p className="mt-1 text-[9px] leading-tight text-slate-500">Energy density · {status.basis === "per_100ml" ? "per 100 ml" : "per 100 g"}</p>}
                     </div>
                   );
                 })}
