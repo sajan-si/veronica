@@ -196,7 +196,8 @@ test("the photo API turns the model transcription into a deterministic grade", a
     .replace('"formidable"', JSON.stringify(import.meta.resolve("formidable")))
     .replace('"sharp"', JSON.stringify(import.meta.resolve("sharp")))
     .replace('"@/lib/labelOcr.mjs"', JSON.stringify(new URL("../lib/labelOcr.mjs", import.meta.url).href))
-    .replace('"@/lib/ocrEvidence.mjs"', JSON.stringify(new URL("../lib/ocrEvidence.mjs", import.meta.url).href));
+    .replace('"@/lib/ocrEvidence.mjs"', JSON.stringify(new URL("../lib/ocrEvidence.mjs", import.meta.url).href))
+    .replace('"@/lib/rawLabel.mjs"', JSON.stringify(new URL("../lib/rawLabel.mjs", import.meta.url).href));
   const { default: handler } = await import(
     "data:text/javascript;base64," + Buffer.from(source).toString("base64")
   );
@@ -204,8 +205,11 @@ test("the photo API turns the model transcription into a deterministic grade", a
   const originalFetch = globalThis.fetch;
   try {
     process.env.GROQ_API_KEY = "fixture";
+    const {rawLabelSchema}=await import("../lib/rawLabel.mjs");
+    const {labelFields}=await import("../lib/labelFields.mjs");
+    const rawKitkat={...kitkat,columns:kitkat.columns.map(c=>({heading:c.heading,text:Object.entries(c).filter(([key])=>key!=="heading").map(([key,value])=>labelFields[key][0]+" "+value).join("\n")}))};
     const transcription = {
-      ...chocolate, is_food_product: true, nutrition: kitkat, ingredients: [], rating: 10,
+      ...chocolate, is_food_product: true, nutrition: rawKitkat, ingredients: [], allergens:"Contains milk.", rating: 10,
     };
     const completion = (data) => Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] });
     const form = new FormData();
@@ -222,7 +226,7 @@ test("the photo API turns the model transcription into a deterministic grade", a
       let attempts = 0;
       globalThis.fetch = async (_url, options) => {
         const request = JSON.parse(options.body);
-        assert.deepEqual(request.response_format.json_schema.schema.properties.nutrition, labelSchema);
+        assert.deepEqual(request.response_format.json_schema.schema.properties.nutrition, rawLabelSchema);
         if (++attempts === 1) {
           if (first === "success") return completion(transcription);
           if (first === "empty panel") return completion({ ...transcription, nutrition: { columns: [], panel_box: [100, 100, 800, 800] }, ingredients: ["cocoa"] });
@@ -248,6 +252,7 @@ test("the photo API turns the model transcription into a deterministic grade", a
       assert.equal(res.body.data.nutrition_score.grade, "E");
       assert.equal(res.body.data.nutrition.energy_kj, 2160);
       assert.equal(res.body.data.nutrition_panel.columns.length, 3);
+      if (first !== "format error") assert.equal(res.body.data.allergens,"Contains milk.");
       if (first === "empty panel") {
         assert.deepEqual(res.body.data.ingredients, ["cocoa"]);
         assert.equal(res.body.data.nutrition_crop_used, true);

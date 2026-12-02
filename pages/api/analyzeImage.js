@@ -1,4 +1,5 @@
-import { analyzeLabelColumns, labelSchema } from "@/lib/labelColumns.mjs";
+import { analyzeLabelColumns } from "@/lib/labelColumns.mjs";
+import { rawLabelSchema, parseRawPanel, macroMassConflict } from "@/lib/rawLabel.mjs";
 import { preprocessLabel, extractLabelEvidence } from "@/lib/labelOcr.mjs";
 import { inspectEvidence, reconcileEvidence } from "@/lib/ocrEvidence.mjs";
 
@@ -68,7 +69,7 @@ const transcriptionProperties = {
   is_food_product: { type: "boolean" },
   product_name: { type: "string" },
   product_category: { type: "string" },
-  nutrition: labelSchema,
+  nutrition: rawLabelSchema,
 };
 const transcriptionSchema = {
   type: "object",
@@ -83,6 +84,7 @@ const foodAnalysisSchema = {
   properties: {
     ...transcriptionProperties,
     package_quantity: { type: ["string", "null"] },
+    allergens: { type: ["string", "null"] },
     ingredients: {
       type: "array",
       items: { type: "string" },
@@ -137,6 +139,7 @@ const foodAnalysisSchema = {
     "product_name",
     "product_category",
     "package_quantity",
+    "allergens",
     "nutrition",
     "ingredients",
     "major_ingredients",
@@ -311,10 +314,10 @@ IMPORTANT DATA RULES:
 - "is_food_product" must be false for unrelated images such as laptops, phones, people, rooms, vehicles, scenery, animals, or non-food documents.
 - Never assign a health rating to a non-food image.
 - Some wrappers print quantities as a paragraph. Collect each nutrient and its unit under the printed basis, such as "Nutrition Information (per 100 g)". Keep the separate "% RDA per serve" paragraph under its own heading. A serving-size line alone does not introduce a quantity column.
-- Transcribe every visible nutrition column separately, in printed order, with its exact heading. Include any % daily intake or RDA column with its original heading. Use an empty columns array when there is no readable panel.
+- Transcribe every visible nutrition column separately, with its exact heading. For each column return a literal text string containing nutrient names immediately followed by their printed quantities and units, in the printed order. Do not use JSON keys for individual nutrients. For paragraph labels preserve the literal sentence order. For tables repeat each printed row name with only the value under this column; put each row on its own line. Keep %RDA/%DV in their own column. The server, not you, maps names to nutrition fields. Use an empty columns array when no panel is readable.
 - If a Nutrition Facts table repeats its headers side by side for different nutrient rows, combine the rows under their matching headers. Keep per serving, per container and % Daily Value quantities separate. A bare number under Calories is in kcal. Leave energy with no printed unit or Calories heading null.
 - Include the printed number, decimal precision, unit, and any inequality in each cell (e.g. "910 kJ", "6.20 g", "≤17.17 g"). Units or limits printed on the row or table heading apply to that cell. Keep unreadable cells null. Never borrow a number from a neighbouring column.
-- Transcribe energy in its printed unit: use energy_kj for kJ, calories for kcal or food Calories. If both are printed, transcribe each. Never convert or calculate either. Distinguish salt from sodium and total sugars from added sugars.
+- Copy Energy and Calories with their printed units. If both units are printed, copy both with the Energy row name repeated. Never convert or calculate either. Distinguish salt from sodium and total sugars from added sugars. Copy the exact printed allergen declaration including Contains and May contain in allergens, or null if unreadable; do not infer a declaration from ingredients.
 - Return the explicit weight or volume of one serving (e.g. "42 g"), or null. Do not substitute pack weight. Return panel_box as [left,top,right,bottom] on a 0–1000 scale relative to the uploaded image, or null when uncertain.
 - Never silently change values because they "seem healthy" or "seem reasonable".
 - Do NOT estimate or guess nutrition numbers.
@@ -385,7 +388,8 @@ Return data matching the supplied JSON schema.
         });
         const result = await response.json();
         const parsed = response.ok ? cleanJson(result?.choices?.[0]?.message?.content) : null;
-        const data = parsed && typeof parsed.is_food_product === "boolean" ? parsed : null;
+        const data = parsed && typeof parsed.is_food_product === "boolean"
+          ? { ...parsed, nutrition_raw_transcription: parsed.nutrition ?? null, nutrition: parseRawPanel(parsed.nutrition) } : null;
         return { response, result, data };
       } catch {
         return { response: { ok: false, status: 503 }, result: {}, data: null };
@@ -399,10 +403,11 @@ Return data matching the supplied JSON schema.
     const evidenceCrop = data?.is_food_product && !prepared.blank ? await cropNutritionPanel(imageBuffer, initialPanel?.panel_box) : null;
     const evidence = data?.is_food_product && !prepared.blank ? await extractLabelEvidence(evidenceCrop ? Buffer.from(evidenceCrop.split(",")[1], "base64") : imageBuffer) : {basis:null,cells:{},text:""};
     const crossCheck = inspectEvidence(initialPanel, evidence);
+    const massConflict = macroMassConflict(label?.nutrition);
     let retryPanel = null;
     const formatError = response.status === 400 && (result?.error?.code === "json_validate_failed" ||
       /failed to generate json/i.test(result?.error?.message || ""));
-    if (formatError || (response.ok && !data) || label?.nutrition_validation.status === "needs_verification" || (!response.ok && fallbackKey && fallbackModel) || crossCheck.conflicts.length > 0 || (prepared.changed && data?.is_food_product && !label?.nutrition_score?.grade)) {
+    if (formatError || (response.ok && !data) || label?.nutrition_validation.status === "needs_verification" || (!response.ok && fallbackKey && fallbackModel) || crossCheck.conflicts.length > 0 || massConflict || (prepared.changed && data?.is_food_product && !label?.nutrition_score?.grade)) {
       // A second, smaller request reads the nutrition table in isolation. Keep the
       // original analysis if the second transcription also needs verification.
       const crop = evidenceCrop || await cropNutritionPanel(imageBuffer, data?.nutrition?.panel_box);
@@ -411,7 +416,7 @@ Return data matching the supplied JSON schema.
         temperature: 0,
         messages: [{ role: "user", content: [
           { type: "text", text: `Read only the printed nutrition table. Return is_food_product false for a non-food image. Use the visible product name or "Unknown product" and a simple category such as Snacks, Biscuits or Beverages only when supported.
-Re-read the photo and select one printed quantity basis yourself. Prefer a legible per 100 g or per 100 ml column. If only per-serving quantities are usable, choose that column and copy the printed metric serving size. Copy the selected quantity column with its actual heading and also transcribe other legible quantity columns separately, so their values can be cross-checked. Never use %RDA or %DV as a nutrient quantity. On paragraph-style labels, a heading applies to the nutrient amounts following it until the next heading. A serving size printed above a per-100-g paragraph does not change its basis. Copy the printed value and unit for each nutrient, including units supplied by row headings. Never infer or convert values. Use null for unreadable cells and an empty columns array only if no quantity column is legible. Read total sugars and added sugars separately. Re-read each digit rather than estimating from other nutrients.` },
+Re-read the photo and select one printed quantity basis yourself. Prefer a legible per 100 g or per 100 ml column. If only per-serving quantities are usable, choose that column and copy the printed metric serving size. Copy the selected quantity column with its actual heading and a literal text string, preserving the sequence of the printed nutrient names and their numbers. For tables, repeat each printed row name beside only the quantity in this column. Do not map numbers into structured nutrient keys. Also transcribe other legible quantity columns separately, so their values can be cross-checked. Never use %RDA or %DV as a nutrient quantity. On paragraph-style labels, a heading applies to the nutrient amounts following it until the next heading. A serving size printed above a per-100-g paragraph does not change its basis. Copy the printed value and unit for each nutrient, including units supplied by row headings. Never infer or convert values. Use null for unreadable cells and an empty columns array only if no quantity column is legible. Read total sugars and added sugars separately. Re-read each digit rather than estimating from other nutrients.` },
           { type: "image_url", image_url: { url: crop || imageDataUrl } },
         ] }],
         response_format: { type: "json_schema", json_schema: {
@@ -452,7 +457,7 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
         const checked = analyzeLabelColumns(candidate, candidate.nutrition);
         if (checked.nutrition_validation.status === "extracted" ||
             (!data.nutrition?.columns?.length && candidate.nutrition?.columns?.length)) {
-          data = candidate;
+          data = { ...candidate, nutrition_raw_transcription: recovered.nutrition_raw_transcription };
           label = checked;
         }
       }
@@ -502,13 +507,24 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
       // confirms the targeted retry; unresolved values stay unknown.
       label = analyzeLabelColumns(data, reconciliation.panel);
     }
+    if (macroMassConflict(label?.nutrition)) {
+      // The sum of disjoint macronutrients cannot plausibly exceed 100 g.
+      // Never guess which two values were swapped. Preserve raw evidence and
+      // let the deterministic scorer work with unknown disputed inputs.
+      const safePanel = { ...label.nutrition_panel, columns: label.nutrition_panel.columns.map(c => ({
+        ...c, total_fat_g:null, carbohydrates_g:null, protein_g:null,
+      })) };
+      label = analyzeLabelColumns(data,safePanel);
+      label.nutrition_validation.message = "Macronutrient amounts conflict with a 100 g basis; fat, carbohydrate and protein were excluded.";
+      data.nutrition_mass_conflict = true;
+    }
     Object.assign(data, label);
-    data.nutrition_confidence = reconciliation.confidence;
+    data.nutrition_confidence = Object.fromEntries(Object.entries(reconciliation.confidence).map(([key,value]) => [key, data.nutrition_mass_conflict && ["total_fat_g","carbohydrates_g","protein_g"].includes(key) ? "disputed" : label.nutrition[key] == null ? (value === "disputed" ? value : "unknown") : value]));
     data.nutrition_crosscheck = {
       checked: reconciliation.conflicts.length > 0 || crossCheck.confirmed.length > 0,
       confirmed_fields: [...new Set([...crossCheck.confirmed, ...reconciliation.resolved])],
       corrected_fields: reconciliation.resolved,
-      disputed_fields: reconciliation.unresolved,
+      disputed_fields: [...new Set([...reconciliation.unresolved, ...(data.nutrition_mass_conflict ? ["total_fat_g","carbohydrates_g","protein_g"] : [])])],
       preprocessed: prepared.changed,
     };
     data.transcription_provider = provider;
