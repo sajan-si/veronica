@@ -358,3 +358,30 @@ test("explicit metric size in per-serve heading resolves omitted serving field",
   assert.equal(result.nutrition.serving_size,"42 g");
   assert.equal(result.nutrition_score.grade,"E");
 });
+
+
+test("137 g composite chocolate: paragraph quantities per 100 g are separate from per-serve RDA", () => {
+  const panel = {
+    serving_size: "20 g",
+    servings_per_container: 6.5,
+    panel_box: [670, 360, 850, 485],
+    columns: [
+      { heading: "Nutrition Information (per 100 g)", calories: "532 kcal",
+        protein_g: "7.8 g", carbohydrates_g: "58.1 g", total_sugar_g: "50.9 g",
+        added_sugar_g: "37.7 g", total_fat_g: "30.4 g",
+        saturated_fat_g: "18.7 g", trans_fat_g: "0.1 g", sodium_mg: "104 mg" },
+      { heading: "% RDA per serve", calories: "5%", added_sugar_g: "15%",
+        total_fat_g: "9%", saturated_fat_g: "17%", trans_fat_g: "1%", sodium_mg: "1%" },
+    ],
+  };
+  const result = analyzeLabelColumns({ product_category: "Chocolate" }, panel);
+  assert.equal(result.nutrition_validation.status, "extracted");
+  assert.equal(result.nutrition.label_basis, "per_100g");
+  assert.equal(result.nutrition.calories, 532);
+  assert.equal(result.nutrition.total_sugar_g, 50.9);
+  assert.equal(result.nutrition.sodium_mg, 104);
+  assert.equal(result.nutrition.fiber_g, null);
+  assert.equal(result.nutrition_score.grade, "E");
+  assert.equal(result.nutrition_score.rawScore, null);
+  assert.deepEqual(result.nutrition_score.scoreRange, { min: 21, max: 31 });
+});
