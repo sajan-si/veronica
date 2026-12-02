@@ -19,6 +19,7 @@ model UserProfile {
   name            String
   email           String
   diseases        String?
+  dietaryPreferences String?
   allergies       String?
   createdAt       DateTime        @default(now())
   
