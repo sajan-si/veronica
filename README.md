@@ -67,3 +67,11 @@ When Qwen locates a nutrition panel but fails to transcribe it, the API attempts
 ### OCR cross-check
 
 Food photos with near-white borders are automatically trimmed before vision transcription. Tesseract reads the same image or the located nutrition crop independently using bundled English data. Its conservative paragraph parser requires an explicit per-100-g/ml heading and printed units. A disagreement triggers a fresh vision read; only agreement with the OCR evidence can resolve it. Unresolved amounts are removed from scoring, and the API exposes per-field evidence status. The OCR pass has a 12-second budget; on unreadable or unavailable OCR, values remain single-source rather than claiming independent verification. Multi-column layouts and illegible OCR are intentionally not guessed. Real-world camera/vision accuracy still needs production testing.
+
+### v0.4 raw transcription
+
+Vision now returns literal named nutrient text per printed column, not structured numeric nutrient fields. JavaScript deterministically maps each explicit name, quantity and unit. Unknown or repeated conflicting cells are left blank. A disjoint macronutrient sum above 102 g per 100 g triggers retry; unresolved conflicting totals are withheld. Allergen statements are separately transcribed verbatim, including trace warnings. Tesseract remains the independent OCR engine; a PaddleOCR comparison and a representative real-photo accuracy benchmark are required before choosing another engine. No accuracy target is claimed as achieved.
+
+### OCR benchmark protocol
+
+Use identical, consented label photos for Qwen, Tesseract and PaddleOCR, and retain each raw transcription. Create a JSON file with one entry per image using the input format documented in `scripts/benchmarkOcr.mjs`. Hand-transcribe the reference values and basis independently; set absent fields to null. Run `node scripts/benchmarkOcr.mjs results.json` to compare exact numeric extraction, basis correctness, missing quantities and invented values. Include at least 50 diverse real photos, multi-column and paragraph labels, and unreadable fields before choosing a replacement. Report each engine's sample count and runtime separately; missing results are not evidence of success. The script evaluates saved transcriptions and does not itself run PaddleOCR or call a paid model.
