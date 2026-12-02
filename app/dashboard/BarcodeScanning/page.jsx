@@ -905,7 +905,6 @@ const BarcodeScanning = () => {
 
           <ProductSummery
             aiData={aiData}
-            onReview={setAiData}
             productName={productName}
             imageFrontUrl={imageFrontUrl}
             imageNutritionImage={imageNutritionImage}

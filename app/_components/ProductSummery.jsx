@@ -1,7 +1,6 @@
 "use client";
 
 import { explainGrade } from "../../lib/gradeExplanation.mjs";
-import LabelColumnReview from "./LabelColumnReview";
 import NutritionGrade from "./NutritionGrade";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -204,7 +203,6 @@ export default function ProductSummary({
   productName,
   imageFrontUrl,
   imageNutritionImage,
-  onReview,
 }) {
   const { user } = useUser();
   const { profile } = useUserProfile();
@@ -430,10 +428,10 @@ export default function ProductSummary({
             {aiData.nutrition_validation?.status === "needs_verification" && (
               <div className="mt-3 rounded-xl bg-amber-50 px-3 py-3">
                 <p className="text-xs font-semibold text-amber-900">
-                  Nutrition needs verification
+                  Nutrition reading needs a check
                 </p>
                 <p className="mt-1 text-[10px] leading-4 text-amber-700">
-                  {aiData.nutrition_panel ? "Choose the heading for the printed amounts and check their units. Skip the daily allowance percentages." : "Scan the package label to verify the nutrition values."}
+                  {aiData.nutrition_panel ? "Veronica couldn’t confirm the nutrition amounts. Try a close-up of just the nutrition panel with its heading visible." : "Scan the package label to verify the nutrition values."}
                 </p>
                 {aiData.nutrition_validation.message && (
                   <details className="mt-2 text-xs"><summary>Show validation details</summary>
@@ -443,10 +441,6 @@ export default function ProductSummary({
               </div>
             )}
 
-            {aiData.nutrition_panel && onReview && (
-              <LabelColumnReview key={imageNutritionImage || imageFrontUrl} data={aiData}
-                photo={imageNutritionImage || imageFrontUrl} onReview={onReview} />
-            )}
             {aiData.nutrition_validation?.status === "user_checked" && (
               <p className="mt-2 text-xs text-emerald-800">Calculated from the column you checked.</p>
             )}
@@ -523,7 +517,7 @@ export default function ProductSummary({
             <p className="mt-3 text-[13px] leading-5 text-slate-700 sm:text-sm sm:leading-6">
               {aiData.nutrition_panel
                 ? (aiData.nutrition_validation?.status === "needs_verification"
-                  ? "Check the printed nutrition heading and quantities above to see the result."
+                  ? null
                   : explainGrade(score))
                 : aiData.summary || "No summary was returned."}
             </p>
