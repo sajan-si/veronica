@@ -46,3 +46,12 @@ test("sodium from Open Food Facts is converted from grams to milligrams",async()
   assert.equal(results.length,1);
   assert.ok(results[0].reasons.some(reason=>reason.text==="20% less sodium"));
 });
+
+test("rejects an alternative with worse net nutrition despite a sugar improvement",async()=>{
+  const results=await invoke({total_sugar_g:50,sodium_mg:10},[candidate("worse",{sugars_100g:45,sodium_100g:1})]);
+  assert.deepEqual(results,[]);
+});
+test("does not suggest water as a chocolate substitute",async()=>{
+  const results=await invoke({total_sugar_g:50},[{code:"water",product_name:"Mineral water",nutriments:{sugars_100g:0}}]);
+  assert.deepEqual(results,[]);
+});

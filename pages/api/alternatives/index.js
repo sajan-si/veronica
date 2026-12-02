@@ -132,6 +132,7 @@ function preferenceConflict(candidate, profile) {
   const text = [candidate.ingredients, candidate.allergens].join(" ").toLowerCase();
   const preferences = String(profile?.dietaryPreferences || "").toLowerCase();
   const allergies = String(profile?.allergies || "").split(/[,;]+/).map((item) => item.trim().toLowerCase()).filter(Boolean);
+  if ((allergies.length || /vegan|vegetarian|gluten[- ]?free/.test(preferences)) && !String(candidate.ingredients || "").trim()) return true;
   const known = {
     peanut: /peanut|groundnut/, nuts: /almond|cashew|hazelnut|walnut|pistachio|nut/,
     milk: /milk|whey|casein|lactose/, egg: /egg|albumin/, soy: /soy|soya/,
@@ -143,43 +144,31 @@ function preferenceConflict(candidate, profile) {
     if (pattern ? pattern.test(text) : text.includes(allergy)) return true;
   }
   if (/vegan/.test(preferences) && /milk|whey|casein|gelatin|egg|honey|meat|chicken|fish|anchovy/.test(text)) return true;
-  if (/vegetarian/.test(preferences) && /gelatin|meat|chicken|beef|pork|fish|anchovy/.test(text)) return true;
+  if (/\bvegetarian\b/.test(preferences) && !/\bnon[- ]vegetarian\b/.test(preferences) && /gelatin|meat|chicken|beef|pork|fish|anchovy/.test(text)) return true;
   if (/gluten[- ]?free/.test(preferences) && /wheat|barley|rye|malt|gluten/.test(text)) return true;
   return false;
 }
 
 function scoreCandidate(current, candidate, bucket) {
   const weights = CATEGORY_WEIGHTS[bucket] || CATEGORY_WEIGHTS.default;
-  let score = 50;
+  let net = 0;
   const reasons = [];
-  for (const [key, label] of [["sugar", "sugar"], ["sodium", "sodium"], ["saturatedFat", "saturated fat"], ["calories", "calories"]]) {
-    const a = current[key]; const b = candidate.nutrients[key];
-    if (a == null || b == null || a <= 0) continue;
-    const improvement = (a - b) / a;
-    if (improvement > 0.05) {
-      score += Math.min(12, improvement * 30 * (weights[key] || 0.1));
-      reasons.push({ key, text: Math.round(improvement * 100) + "% less " + label, improvement: Math.round(improvement * 100) });
-    } else if (improvement < -0.1) {
-      score -= Math.min(10, Math.abs(improvement) * 22 * (weights[key] || 0.1));
-    }
+  for (const [key, label, direction] of [
+    ["sugar", "sugar", -1], ["sodium", "sodium", -1],
+    ["saturatedFat", "saturated fat", -1], ["calories", "calories", -1],
+    ["fiber", "fiber", 1], ["protein", "protein", 1],
+  ]) {
+    const a = current[key], b = candidate.nutrients[key];
+    if (a == null || b == null || a === b) continue;
+    const improvement = direction * (b - a);
+    net += (weights[key] || 0.1) * improvement / Math.max(a, b);
+    if (a > 0 && improvement / a > 0.05) reasons.push({
+      key, text: Math.round(improvement / a * 100) + "% " + (direction < 0 ? "less " : "more ") + label,
+      improvement: Math.round(improvement / a * 100),
+    });
   }
-  for (const [key, label] of [["fiber", "fiber"], ["protein", "protein"]]) {
-    const a = current[key]; const b = candidate.nutrients[key];
-    if (a == null || b == null || a <= 0) continue;
-    const improvement = (b - a) / a;
-    if (improvement > 0.1) {
-      score += Math.min(8, improvement * 18 * (weights[key] || 0.1));
-      reasons.push({ key, text: Math.round(improvement * 100) + "% more " + label, improvement: Math.round(improvement * 100) });
-    }
-  }
-  if (candidate.nutriscore && /^[abcde]$/i.test(candidate.nutriscore)) {
-    const currentGrade = String(current.nutriscore || "").toLowerCase();
-    if (currentGrade && candidate.nutriscore.toLowerCase() < currentGrade) {
-      score += 8;
-      reasons.push({ key: "nutriscore", text: "Nutri-Score " + candidate.nutriscore.toUpperCase(), improvement: null });
-    }
-  }
-  return { score: Math.max(0, Math.min(100, Math.round(score))), reasons: reasons.slice(0, 3) };
+  // The presence of a better database grade is not itself a comparable nutrient improvement.
+  return { score: Math.round(50 + 50 * net), net, reasons: reasons.slice(0, 3) };
 }
 
 export default async function handler(req, res) {
@@ -196,7 +185,7 @@ export default async function handler(req, res) {
       categories_tags_en: category, page: "1", page_size: "24", sort_by: "popularity_key",
       fields: "code,product_name,product_name_en,brands,image_front_url,nutriscore_grade,nutriments,ingredients_text,ingredients_text_en,allergens_tags,traces_tags,categories_tags_en",
     });
-    const response = await fetch(OFF_BASE_URL + "/api/v2/search?" + params.toString(), { headers: { "User-Agent": OFF_USER_AGENT } });
+    const response = await fetch(OFF_BASE_URL + "/api/v2/search?" + params.toString(), { headers: { "User-Agent": OFF_USER_AGENT }, signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error("Open Food Facts search failed with HTTP " + response.status);
     const payload = await response.json();
     const candidates = Array.isArray(payload?.products) ? payload.products.map(normalizedCandidate) : [];
@@ -205,10 +194,12 @@ export default async function handler(req, res) {
     const ranked = candidates
       .filter((candidate) => candidate.barcode && candidate.barcode !== currentBarcode)
       .filter((candidate) => candidate.name && candidate.name !== "Unknown product")
+      .filter((candidate) => !/\bwater(s)?\b/i.test(candidate.name) || /water/.test(category))
+      .filter((candidate) => !candidate.categories.length || candidate.categories.some(tag => String(tag).replace(/^en:/i, "") === category))
       .filter((candidate) => Object.values(candidate.nutrients).some((value) => value != null))
       .filter((candidate) => !preferenceConflict(candidate, profile))
       .map((candidate) => ({ ...candidate, ...scoreCandidate(current, candidate, bucket) }))
-      .filter((candidate) => candidate.reasons.length > 0)
+      .filter((candidate) => candidate.net > 0 && candidate.reasons.length > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 3);
     return res.status(200).json({ success: true, data: { category, alternatives: ranked, message: ranked.length ? "These products have comparable category data and measurable differences from the scanned product." : "No comparable alternatives with enough nutrition data were found." } });

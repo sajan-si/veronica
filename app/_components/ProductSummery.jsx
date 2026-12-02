@@ -331,11 +331,14 @@ export default function ProductSummary({
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
 
-  const ingredientText = visibleIngredients.join(" ").toLowerCase();
-
-  const allergyWarnings = allergies.filter(
-    (item) => item && ingredientText.includes(item)
-  );
+  const ingredientText = [visibleIngredients.join(" "), aiData.allergens || ""].join(" ").toLowerCase();
+  const allergyPatterns = {
+    milk: /milk|whey|casein|lactose/, peanut: /peanut|groundnut/,
+    peanuts: /peanut|groundnut/, nuts: /almond|cashew|walnut|hazelnut|pistachio|nuts?/,
+    egg: /egg|albumin/, soy: /soy|soya/, gluten: /wheat|barley|rye|malt|gluten/,
+    fish: /fish|anchovy|tuna|salmon/, shellfish: /shrimp|prawn|crab|lobster|shellfish/,
+  };
+  const allergyWarnings = allergies.filter(item => allergyPatterns[item]?.test(ingredientText) || ingredientText.includes(item));
 
   const dietaryPreferences = String(profile?.dietaryPreferences || "").toLowerCase();
   const dietaryWarnings = [];
@@ -348,7 +351,7 @@ export default function ProductSummary({
   }
 
   if (
-    dietaryPreferences.includes("vegetarian") &&
+    /\bvegetarian\b/.test(dietaryPreferences) && !/\bnon[- ]vegetarian\b/.test(dietaryPreferences) &&
     /(gelatin|meat|chicken|beef|pork|fish|anchovy)/i.test(ingredientText)
   ) {
     dietaryWarnings.push("Possible non-vegetarian ingredient");
@@ -522,9 +525,10 @@ export default function ProductSummary({
                 : aiData.summary || "No summary was returned."}
             </p>
 
-            {(allergyWarnings.length > 0 || dietaryWarnings.length > 0) && (
+            {(allergies.length > 0 || /vegan|vegetarian|gluten[- ]?free/.test(dietaryPreferences) || dietaryWarnings.length > 0) && (
               <div className="mt-4 rounded-2xl bg-amber-50 p-4">
                 <p className="text-xs font-bold text-amber-900">For your profile</p>
+                <p className="mt-1 text-xs text-amber-900">{visibleIngredients.length ? "No detected match does not confirm safety. Check the original ingredient and allergen declaration, including traces." : "Ingredient information is unavailable. Allergy and dietary suitability cannot be assessed."}</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {allergyWarnings.map((item) => (
                     <span

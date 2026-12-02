@@ -344,3 +344,10 @@ test("composite chocolate quantity paragraph and separate RDA paragraph", () => 
   assert.equal(result.nutrition.added_sugar_g, 37.7);
   assert.equal(result.nutrition_score.grade, "E");
 });
+
+test("explicit metric size in per-serve heading resolves omitted serving field",()=>{
+  const result=analyzeLabelColumns(chocolate,{serving_size:null,columns:[{...serving,heading:"Per serve (42 g)"}]});
+  assert.equal(result.nutrition_validation.status,"extracted");
+  assert.equal(result.nutrition.serving_size,"42 g");
+  assert.equal(result.nutrition_score.grade,"E");
+});
