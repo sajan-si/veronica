@@ -63,3 +63,7 @@ Image analysis uses Groq by default. To opt in to an independent OpenAI vision f
 Nutrition comparisons require a positive net difference among comparable nutrients. Allergy alerts are not a safety certification; missing ingredient data is treated as unknown. Missing pack size alone does not require nutrition-column verification. External requests are bounded by timeouts; real-world image quality, latency and camera behavior still require manual testing.
 
 When Qwen locates a nutrition panel but fails to transcribe it, the API attempts a padded crop using sharp (installed by Next.js). Invalid crop coordinates or image decoding errors fall back to the original image. The original photo is not replaced in history. No nutrient quantities are inferred from the crop coordinates.
+
+### OCR cross-check
+
+Food photos with near-white borders are automatically trimmed before vision transcription. Tesseract reads the same image or the located nutrition crop independently using bundled English data. Its conservative paragraph parser requires an explicit per-100-g/ml heading and printed units. A disagreement triggers a fresh vision read; only agreement with the OCR evidence can resolve it. Unresolved amounts are removed from scoring, and the API exposes per-field evidence status. The OCR pass has a 12-second budget; on unreadable or unavailable OCR, values remain single-source rather than claiming independent verification. Multi-column layouts and illegible OCR are intentionally not guessed. Real-world camera/vision accuracy still needs production testing.
