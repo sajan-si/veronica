@@ -193,7 +193,8 @@ test("the photo API turns the model transcription into a deterministic grade", a
       '"@/lib/labelColumns.mjs"',
       JSON.stringify(new URL("../lib/labelColumns.mjs", import.meta.url).href),
     )
-    .replace('"formidable"', JSON.stringify(import.meta.resolve("formidable")));
+    .replace('"formidable"', JSON.stringify(import.meta.resolve("formidable")))
+    .replace('"sharp"', JSON.stringify(import.meta.resolve("sharp")));
   const { default: handler } = await import(
     "data:text/javascript;base64," + Buffer.from(source).toString("base64")
   );
@@ -206,9 +207,11 @@ test("the photo API turns the model transcription into a deterministic grade", a
     };
     const completion = (data) => Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] });
     const form = new FormData();
+    const { default: sharp } = await import("sharp");
+    const png = await sharp({ create: { width: 400, height: 300, channels: 3, background: "white" } }).png().toBuffer();
     form.append(
       "image",
-      new Blob([Uint8Array.from([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }),
+      new Blob([png], { type: "image/png" }),
       "example.png",
     );
     const http = new Request("http://localhost/api/analyzeImage", { method: "POST", body: form });
@@ -220,9 +223,10 @@ test("the photo API turns the model transcription into a deterministic grade", a
         assert.deepEqual(request.response_format.json_schema.schema.properties.nutrition, labelSchema);
         if (++attempts === 1) {
           if (first === "success") return completion(transcription);
-          if (first === "empty panel") return completion({ ...transcription, nutrition: { columns: [] }, ingredients: ["cocoa"] });
+          if (first === "empty panel") return completion({ ...transcription, nutrition: { columns: [], panel_box: [100, 100, 800, 800] }, ingredients: ["cocoa"] });
           return Response.json({ error: { code: "json_validate_failed" } }, { status: 400 });
         }
+        if (first === "empty panel") assert.match(request.messages[0].content[1].image_url.url, /^data:image\/jpeg;base64,/);
         assert.equal(request.temperature, 0);
         assert.equal(request.response_format.json_schema.name, "nutrition_transcription");
         return completion(transcription);
@@ -242,7 +246,10 @@ test("the photo API turns the model transcription into a deterministic grade", a
       assert.equal(res.body.data.nutrition_score.grade, "E");
       assert.equal(res.body.data.nutrition.energy_kj, 2160);
       assert.equal(res.body.data.nutrition_panel.columns.length, 3);
-      if (first === "empty panel") assert.deepEqual(res.body.data.ingredients, ["cocoa"]);
+      if (first === "empty panel") {
+        assert.deepEqual(res.body.data.ingredients, ["cocoa"]);
+        assert.equal(res.body.data.nutrition_crop_used, true);
+      }
     }
   } finally {
     globalThis.fetch = originalFetch;
@@ -343,4 +350,38 @@ test("composite chocolate quantity paragraph and separate RDA paragraph", () => 
   assert.equal(result.nutrition.label_basis, "per_100g");
   assert.equal(result.nutrition.added_sugar_g, 37.7);
   assert.equal(result.nutrition_score.grade, "E");
+});
+
+test("explicit metric size in per-serve heading resolves omitted serving field",()=>{
+  const result=analyzeLabelColumns(chocolate,{serving_size:null,columns:[{...serving,heading:"Per serve (42 g)"}]});
+  assert.equal(result.nutrition_validation.status,"extracted");
+  assert.equal(result.nutrition.serving_size,"42 g");
+  assert.equal(result.nutrition_score.grade,"E");
+});
+
+
+test("137 g composite chocolate: paragraph quantities per 100 g are separate from per-serve RDA", () => {
+  const panel = {
+    serving_size: "20 g",
+    servings_per_container: 6.5,
+    panel_box: [670, 360, 850, 485],
+    columns: [
+      { heading: "Nutrition Information (per 100 g)", calories: "532 kcal",
+        protein_g: "7.8 g", carbohydrates_g: "58.1 g", total_sugar_g: "50.9 g",
+        added_sugar_g: "37.7 g", total_fat_g: "30.4 g",
+        saturated_fat_g: "18.7 g", trans_fat_g: "0.1 g", sodium_mg: "104 mg" },
+      { heading: "% RDA per serve", calories: "5%", added_sugar_g: "15%",
+        total_fat_g: "9%", saturated_fat_g: "17%", trans_fat_g: "1%", sodium_mg: "1%" },
+    ],
+  };
+  const result = analyzeLabelColumns({ product_category: "Chocolate" }, panel);
+  assert.equal(result.nutrition_validation.status, "extracted");
+  assert.equal(result.nutrition.label_basis, "per_100g");
+  assert.equal(result.nutrition.calories, 532);
+  assert.equal(result.nutrition.total_sugar_g, 50.9);
+  assert.equal(result.nutrition.sodium_mg, 104);
+  assert.equal(result.nutrition.fiber_g, null);
+  assert.equal(result.nutrition_score.grade, "E");
+  assert.equal(result.nutrition_score.rawScore, null);
+  assert.deepEqual(result.nutrition_score.scoreRange, { min: 21, max: 31 });
 });

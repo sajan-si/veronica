@@ -8,6 +8,32 @@ export const config = {
 
 const MODEL_NAME = "qwen/qwen3.8-27b";
 
+// Model coordinates are only a crop hint, never evidence for nutrition values.
+// Next.js already installs sharp as an optional dependency; fall back to the
+// original image if the runtime cannot decode or crop the uploaded photo.
+async function cropNutritionPanel(buffer, box) {
+  if (!Array.isArray(box) || box.length !== 4 || !box.every(n => Number.isFinite(n) && n >= 0 && n <= 1000)) return null;
+  const [x1, y1, x2, y2] = box;
+  if (x2 - x1 < 30 || y2 - y1 < 30 || (x2 - x1) * (y2 - y1) > 950000) return null;
+  try {
+    const { default: sharp } = await import("sharp");
+    const { data, info } = await sharp(buffer, { limitInputPixels: 25_000_000 })
+      .rotate().toBuffer({ resolveWithObject: true });
+    const left = Math.max(0, Math.floor((x1 - 35) * info.width / 1000));
+    const top = Math.max(0, Math.floor((y1 - 35) * info.height / 1000));
+    const right = Math.min(info.width, Math.ceil((x2 + 35) * info.width / 1000));
+    const bottom = Math.min(info.height, Math.ceil((y2 + 35) * info.height / 1000));
+    if (right - left < 32 || bottom - top < 32) return null;
+    const cropped = await sharp(data, { limitInputPixels: 25_000_000 })
+      .extract({ left, top, width: right - left, height: bottom - top })
+      .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: false })
+      .jpeg({ quality: 90 }).toBuffer();
+    return `data:image/jpeg;base64,${cropped.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
 function cleanJson(text) {
   if (!text || typeof text !== "string") {
     return null;
@@ -127,10 +153,13 @@ export default async function handler(req, res) {
     });
   }
 
+  let imagePath;
   try {
     const apiKey = process.env.GROQ_API_KEY;
+    const fallbackKey = process.env.VERONICA_FALLBACK_OPENAI_API_KEY;
+    const fallbackModel = process.env.VERONICA_FALLBACK_VISION_MODEL;
 
-    if (!apiKey) {
+    if (!apiKey && !(fallbackKey && fallbackModel)) {
       return res.status(500).json({
         success: false,
         error: "Groq API key is not configured.",
@@ -141,9 +170,12 @@ export default async function handler(req, res) {
 
     const form = formidable({
       multiples: false,
-      maxFileSize: 10 * 1024 * 1024,
+      maxFileSize: 3 * 1024 * 1024,
+      maxTotalFileSize: 3 * 1024 * 1024,
+      maxFiles: 1,
+      maxFieldsSize: 16 * 1024,
       filter: ({ mimetype }) =>
-        !!mimetype && mimetype.startsWith("image/"),
+        ["image/jpeg", "image/png", "image/webp"].includes(mimetype),
     });
 
     const [fields, files] = await form.parse(req);
@@ -163,8 +195,7 @@ export default async function handler(req, res) {
 
     const fs = await import("fs");
 
-    const imagePath =
-      imageFile.filepath || imageFile.path;
+    imagePath = imageFile.filepath || imageFile.path;
 
     if (!imagePath || !fs.existsSync(imagePath)) {
       return res.status(400).json({
@@ -173,7 +204,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const imageBuffer = fs.readFileSync(imagePath);
+    const imageBuffer = await fs.promises.readFile(imagePath);
 
     let profile = {};
 
@@ -332,37 +363,73 @@ Return data matching the supplied JSON schema.
         },
       },
     };
-    const readLabel = async (payload) => {
-      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify(payload),
-      });
-      const result = await response.json();
-      return { response, result, data: response.ok ? cleanJson(result?.choices?.[0]?.message?.content) : null };
+    const readLabel = async (payload, fallback = false) => {
+      const key = fallback ? fallbackKey : apiKey;
+      const endpoint = fallback ? "https://api.openai.com/v1/chat/completions" : "https://api.groq.com/openai/v1/chat/completions";
+      if (!key) return { response: { ok: false, status: 503 }, result: {}, data: null };
+      const body = { ...payload };
+      if (fallback) {
+        body.model = fallbackModel;
+        delete body.reasoning_effort;
+      }
+      try {
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(fallback ? 15000 : 18000),
+        });
+        const result = await response.json();
+        const parsed = response.ok ? cleanJson(result?.choices?.[0]?.message?.content) : null;
+        const data = parsed && typeof parsed.is_food_product === "boolean" ? parsed : null;
+        return { response, result, data };
+      } catch {
+        return { response: { ok: false, status: 503 }, result: {}, data: null };
+      }
     };
     let { response, result, data } = await readLabel(request);
+    let provider = "groq";
+    let nutritionCropUsed = false;
     let label = data?.is_food_product ? analyzeLabelColumns(data, data.nutrition) : null;
     const formatError = response.status === 400 && (result?.error?.code === "json_validate_failed" ||
       /failed to generate json/i.test(result?.error?.message || ""));
-    if (formatError || (response.ok && !data) || label?.nutrition_validation.status === "needs_verification") {
+    if (formatError || (response.ok && !data) || label?.nutrition_validation.status === "needs_verification" || (!response.ok && fallbackKey && fallbackModel)) {
       // A second, smaller request reads the nutrition table in isolation. Keep the
       // original analysis if the second transcription also needs verification.
-      const focused = await readLabel({
+      const crop = await cropNutritionPanel(imageBuffer, data?.nutrition?.panel_box);
+      const focusedRequest = {
         ...request,
         temperature: 0,
         messages: [{ role: "user", content: [
           { type: "text", text: `Read only the printed nutrition table. Return is_food_product false for a non-food image. Use the visible product name or "Unknown product" and a simple category such as Snacks, Biscuits or Beverages only when supported.
-Re-read the photo and select one printed quantity basis yourself. Prefer a legible per 100 g or per 100 ml column. If only per-serving quantities are usable, choose that column and copy the printed metric serving size. Return only the selected quantity column with its actual heading. Ignore %RDA, %DV, and whole-pack columns. On paragraph-style labels, a heading applies to the nutrient amounts following it until the next heading. A serving size printed above a per-100-g paragraph does not change its basis. Copy the printed value and unit for each nutrient, including units supplied by row headings. Never infer or convert values. Use null for unreadable cells and an empty columns array only if no quantity column is legible.` },
-          { type: "image_url", image_url: { url: imageDataUrl } },
+Re-read the photo and select one printed quantity basis yourself. Prefer a legible per 100 g or per 100 ml column. If only per-serving quantities are usable, choose that column and copy the printed metric serving size. Copy the selected quantity column with its actual heading and also transcribe other legible quantity columns separately, so their values can be cross-checked. Never use %RDA or %DV as a nutrient quantity. On paragraph-style labels, a heading applies to the nutrient amounts following it until the next heading. A serving size printed above a per-100-g paragraph does not change its basis. Copy the printed value and unit for each nutrient, including units supplied by row headings. Never infer or convert values. Use null for unreadable cells and an empty columns array only if no quantity column is legible.` },
+          { type: "image_url", image_url: { url: crop || imageDataUrl } },
         ] }],
         response_format: { type: "json_schema", json_schema: {
           name: "nutrition_transcription", strict: true, schema: transcriptionSchema,
         } },
-      }).catch(() => null);
+      };
+      let focused = null;
+      if (formatError || response.ok) focused = await readLabel(focusedRequest);
+      const isUsable = (attempt) => (attempt?.data?.is_food_product === false && !data?.is_food_product) ||
+        (attempt?.data?.is_food_product && analyzeLabelColumns(attempt.data, attempt.data.nutrition).nutrition_validation.status === "extracted");
+      // If the bounding box omitted the heading or rows, retry the original.
+      // Keep the overall retry count bounded: independent fallback takes precedence.
+      if (!isUsable(focused) && crop && !(fallbackKey && fallbackModel)) {
+        focusedRequest.messages[0].content[1].image_url.url = imageDataUrl;
+        const original = await readLabel(focusedRequest);
+        if (isUsable(original)) focused = original;
+      } else if (crop && isUsable(focused)) {
+        nutritionCropUsed = true;
+      }
+      if (!isUsable(focused) && fallbackKey && fallbackModel) {
+        const alternative = await readLabel(focusedRequest, true);
+        if (isUsable(alternative) || (!data && alternative.data)) {
+          focused = alternative;
+          provider = "openai";
+          nutritionCropUsed = Boolean(crop);
+        }
+      }
       const recovered = focused?.data;
       if (recovered && !data) {
         ({ response, result } = focused);
@@ -370,7 +437,7 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
           package_quantity: null, summary: "", user_specific_summary: "", ...recovered };
         label = data.is_food_product ? analyzeLabelColumns(data, data.nutrition) : null;
       } else if (data && recovered?.is_food_product) {
-        const candidate = { ...data, nutrition: recovered.nutrition };
+        const candidate = { ...data, nutrition: { ...recovered.nutrition, panel_box: data.nutrition?.panel_box ?? recovered.nutrition?.panel_box ?? null } };
         if (!candidate.product_category || candidate.product_category === "Unknown") candidate.product_category = recovered.product_category;
         const checked = analyzeLabelColumns(candidate, candidate.nutrition);
         if (checked.nutrition_validation.status === "extracted" ||
@@ -420,6 +487,8 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
     }
 
     Object.assign(data, label);
+    data.transcription_provider = provider;
+    data.nutrition_crop_used = nutritionCropUsed;
     data.ingredients_source =
       Array.isArray(data.ingredients) && data.ingredients.length
         ? "package_scan"
@@ -432,11 +501,7 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
     };
     data.product_quantity = data.package_quantity || null;
     data.pack_size_verified = Boolean(data.package_quantity);
-    data.verification_required =
-      data.ingredients_source === "unavailable" ||
-      data.nutrition_source === "unavailable" ||
-      !data.package_quantity ||
-      !data.nutrition_score.grade;
+    data.verification_required = data.nutrition_validation?.status === "needs_verification";
 
     return res.status(200).json({
       success: true,
@@ -447,6 +512,7 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
 
     const message =
       error?.message || "";
+    if (error?.httpCode === 413 || error?.code === 1009 || error?.code === 1016) return res.status(413).json({ success: false, error: "Photo is too large. Crop to the nutrition label and retry." });
 
     if (/429|quota|rate limit/i.test(message)) {
       return res.status(429).json({
@@ -461,5 +527,10 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
       error:
         "Unable to analyze the image right now. Please try again.",
     });
+  } finally {
+    if (imagePath) {
+      try { await (await import("node:fs/promises")).unlink(imagePath); }
+      catch { /* Formidable may already have removed the file. */ }
+    }
   }
 }

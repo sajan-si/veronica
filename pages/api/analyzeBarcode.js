@@ -115,6 +115,7 @@ ${JSON.stringify({
     "https://api.groq.com/openai/v1/chat/completions",
     {
       method: "POST",
+      signal: AbortSignal.timeout(10000),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
@@ -293,6 +294,7 @@ export default async function handler(req, res) {
           quantitySource === "web_verified" ||
           quantitySource === "open_food_facts",
         ingredients,
+        allergens: product.allergens || null,
         ingredients_source: ingredientSource,
         nutrition: offValidation.nutrition,
         nutrition_source: nutritionSource,

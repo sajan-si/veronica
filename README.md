@@ -55,3 +55,11 @@ Vercel uses `npm run build:deploy` via vercel.json. That command first runs
 `npm run db:deploy` against the configured DATABASE_URL, then builds the app.
 For other hosts, run migrations as an explicit release step before serving the
 new build. Never point a validation job at a production database just to compile.
+
+## Reliability configuration
+
+Image analysis uses Groq by default. To opt in to an independent OpenAI vision fallback, set both `VERONICA_FALLBACK_OPENAI_API_KEY` and `VERONICA_FALLBACK_VISION_MODEL` to a vision model supporting strict JSON schemas. The fallback sends the uploaded label photo (not the user profile) to OpenAI only when primary extraction cannot be used. Review the application's privacy notice before enabling another processor. Without these settings, the existing Groq path remains in use. No fallback credentials are stored in Git.
+
+Nutrition comparisons require a positive net difference among comparable nutrients. Allergy alerts are not a safety certification; missing ingredient data is treated as unknown. Missing pack size alone does not require nutrition-column verification. External requests are bounded by timeouts; real-world image quality, latency and camera behavior still require manual testing.
+
+When Qwen locates a nutrition panel but fails to transcribe it, the API attempts a padded crop using sharp (installed by Next.js). Invalid crop coordinates or image decoding errors fall back to the original image. The original photo is not replaced in history. No nutrient quantities are inferred from the crop coordinates.
