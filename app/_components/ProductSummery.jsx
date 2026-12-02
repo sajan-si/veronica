@@ -424,7 +424,7 @@ export default function ProductSummary({
               </p>
             )}
 
-            <NutritionGrade score={score} />
+            <NutritionGrade score={score} product={aiData} name={visibleName} />
 
             {aiData.nutrition_validation?.status === "needs_verification" && (
               <div className="mt-3 rounded-xl bg-amber-50 px-3 py-3">

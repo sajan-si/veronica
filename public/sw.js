@@ -1,5 +1,5 @@
-const CACHE_NAME = "veronica-shell-v2";
-const STATIC_ASSETS = ["/manifest.webmanifest", "/veronica-brand.png", "/icon.svg"];
+const CACHE_NAME = "veronica-shell-v3";
+const STATIC_ASSETS = ["/manifest.webmanifest", "/veronica-brand.png", "/icon.svg", "/flan-worker.js"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -13,7 +13,7 @@ self.addEventListener("activate", (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key.startsWith("veronica-shell-") && key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       )
     )
@@ -25,6 +25,18 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
 
   const url = new URL(event.request.url);
+  if (url.origin === "https://cdn.jsdelivr.net" &&
+      url.pathname.startsWith("/npm/@xenova/transformers@2.17.2/dist/")) {
+    event.respondWith((async () => {
+      const cache = await caches.open("veronica-flan-runtime-v1");
+      const saved = await cache.match(event.request);
+      if (saved) return saved;
+      const response = await fetch(event.request);
+      if (response.ok) await cache.put(event.request, response.clone());
+      return response;
+    })());
+    return;
+  }
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(

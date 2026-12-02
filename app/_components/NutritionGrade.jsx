@@ -1,4 +1,8 @@
-export default function NutritionGrade({ score }) {
+import FlanSummary from "./FlanSummary";
+import { summarySentences } from "../../lib/flanSummary.mjs";
+import { explainGrade, explainBand, productDetails } from "../../lib/gradeExplanation.mjs";
+
+export default function NutritionGrade({ score, product, name }) {
   const labels = {
     energy: 'Energy', sugars: 'Total sugars', saturatedFat: 'Saturated fat',
     salt: 'Salt', sweeteners: 'Sweeteners', fibre: 'Fibre', protein: 'Eligible protein',
@@ -8,20 +12,28 @@ export default function NutritionGrade({ score }) {
     eligiblePlantPercent: 'Fruit, vegetable and legume percentage',
     hasSpecifiedSweeteners: 'Sweetener information', eligibility: 'Supported product category',
   };
+  const details = productDetails(product, name);
+  const explanation = explainGrade(score);
+  const band = explainBand(score);
+  const sentences = summarySentences(score, explanation, band);
   const status = score?.status;
   return (
     <details className="mt-3 rounded-xl border border-slate-200 bg-white/80 p-3 text-xs text-slate-700">
       <summary className="cursor-pointer font-semibold">
-        {score?.grade ? `Why grade ${score.grade}?` : 'Why is a grade unavailable?'}
+        {score?.grade ? `Product details and why grade ${score.grade}?` : 'Product details and grading status'}
       </summary>
-      <p className="mt-2">Calculated using updated Nutri-Score rules. Lower raw scores indicate a more favourable nutritional profile.</p>
-      <p className="mt-2">
-        {status === 'not_applicable' ? 'This product is outside the supported scoring scope.' :
-          !score ? 'This older analysis has no calculated grade. Scan again.' :
-          status === 'grade_only' ? 'The exact score is incomplete, but missing values cannot change the grade.' :
-          status === 'scored' ? 'All values required for this calculation are available. Check extracted values against the package.' :
-          'More reliable label information or a supported product category is needed.'}
-      </p>
+      <dl className="mt-3 space-y-1">{details.facts.map(([key, value]) =>
+        <div key={key}><dt className="inline font-semibold">{key}: </dt><dd className="inline">{value}</dd></div>
+      )}</dl>
+      <h3 className="mt-3 font-semibold">Nutrition on the packet · {details.basis}</h3>
+      {details.amounts.length ? <ul>{details.amounts.map(([key, value]) =>
+        <li key={key}>{key}: {value}</li>
+      )}</ul> : <p>No nutrient amounts available.</p>}
+      <h3 className="mt-3 font-semibold">How Veronica chose the grade</h3>
+      <p>A is the most favourable nutrition grade and E is the least favourable. Lower point totals are better.</p>
+      <p>{band}</p>
+      <p className="mt-2">{explanation}</p>
+      {sentences.length > 0 && <FlanSummary key={JSON.stringify(sentences)} sentences={sentences} grade={score.grade} />}
       {score?.rawScore != null && <p className="mt-2">Raw score: {score.rawScore}</p>}
       {status === 'grade_only' && <p className="mt-2">Possible raw score: {score.scoreRange.min}–{score.scoreRange.max}</p>}
       {score?.missingFields?.length > 0 && <p className="mt-2">Missing: {score.missingFields.map(key => labels[key] || key).join(', ')}</p>}
