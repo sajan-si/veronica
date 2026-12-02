@@ -275,6 +275,7 @@ IMPORTANT DATA RULES:
 
 - "is_food_product" must be false for unrelated images such as laptops, phones, people, rooms, vehicles, scenery, animals, or non-food documents.
 - Never assign a health rating to a non-food image.
+- Some wrappers print quantities as a paragraph. Collect each nutrient and its unit under the printed basis, such as "Nutrition Information (per 100 g)". Keep the separate "% RDA per serve" paragraph under its own heading. A serving-size line alone does not introduce a quantity column.
 - Transcribe every visible nutrition column separately, in printed order, with its exact heading. Include any % daily intake or RDA column with its original heading. Use an empty columns array when there is no readable panel.
 - If a Nutrition Facts table repeats its headers side by side for different nutrient rows, combine the rows under their matching headers. Keep per serving, per container and % Daily Value quantities separate. A bare number under Calories is in kcal. Leave energy with no printed unit or Calories heading null.
 - Include the printed number, decimal precision, unit, and any inequality in each cell (e.g. "910 kJ", "6.20 g", "≤17.17 g"). Units or limits printed on the row or table heading apply to that cell. Keep unreadable cells null. Never borrow a number from a neighbouring column.
@@ -355,7 +356,7 @@ Return data matching the supplied JSON schema.
         temperature: 0,
         messages: [{ role: "user", content: [
           { type: "text", text: `Read only the printed nutrition table. Return is_food_product false for a non-food image. Use the visible product name or "Unknown product" and a simple category such as Snacks, Biscuits or Beverages only when supported.
-Copy all legible quantity columns, distinguishing per serving, per 100 g/ml, and per container. If headers repeat for different rows, combine the rows for each heading. Keep %DV out of quantities. Use one column per quantity basis. Preserve printed units and inequalities. A number printed under Calories is kcal. Do not calculate values or infer missing units. Copy the metric weight or volume of one serving, preserving any household measure. Use null for unreadable cells and an empty columns array only if no quantity column is legible.` },
+Read inline nutrient lists as well as tables. For a paragraph headed "per 100 g", copy its quantities into one column. Keep the following % RDA per serve paragraph separate. Copy all legible quantity columns, distinguishing per serving, per 100 g/ml, and per container. If headers repeat for different rows, combine the rows for each heading. Keep %DV out of quantities. Use one column per quantity basis. Preserve printed units and inequalities. A number printed under Calories is kcal. Do not calculate values or infer missing units. Copy the metric weight or volume of one serving, preserving any household measure. Use null for unreadable cells and an empty columns array only if no quantity column is legible.` },
           { type: "image_url", image_url: { url: imageDataUrl } },
         ] }],
         response_format: { type: "json_schema", json_schema: {

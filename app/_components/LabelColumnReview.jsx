@@ -5,7 +5,7 @@ import { analyzeLabelColumns, labelFields, printedBasis } from "@/lib/labelColum
 
 function PanelPhoto({ src, box }) {
   const [dimensions, setDimensions] = useState(null);
-  const [fullPhoto, setFullPhoto] = useState(false);
+  const [fullPhoto, setFullPhoto] = useState(true);
   if (!src) return null;
 
   const validBox =

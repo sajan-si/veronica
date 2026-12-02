@@ -1,5 +1,6 @@
 "use client";
 
+import { explainGrade } from "../../lib/gradeExplanation.mjs";
 import LabelColumnReview from "./LabelColumnReview";
 import NutritionGrade from "./NutritionGrade";
 
@@ -432,9 +433,13 @@ export default function ProductSummary({
                   Nutrition needs verification
                 </p>
                 <p className="mt-1 text-[10px] leading-4 text-amber-700">
-                  {aiData.nutrition_validation?.message ||
-                    "The barcode nutrition data failed consistency checks. Scan the package label to verify it."}
+                  {aiData.nutrition_panel ? "Choose the heading for the printed amounts and check their units. Skip the daily allowance percentages." : "Scan the package label to verify the nutrition values."}
                 </p>
+                {aiData.nutrition_validation.message && (
+                  <details className="mt-2 text-xs"><summary>Show validation details</summary>
+                    <p>{aiData.nutrition_validation.message}</p>
+                  </details>
+                )}
               </div>
             )}
 
@@ -446,7 +451,7 @@ export default function ProductSummary({
               <p className="mt-2 text-xs text-emerald-800">Calculated from the column you checked.</p>
             )}
 
-            <div className="mt-5">
+            {topNutrition.some(([, , value]) => finite(value) != null) && <div className="mt-5">
               <div className="flex items-end justify-between gap-3">
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-[.14em] text-emerald-700">
@@ -493,7 +498,7 @@ export default function ProductSummary({
                   );
                 })}
               </div>
-            </div>
+            </div>}
 
 
             {highlights.length > 0 && (
@@ -516,7 +521,11 @@ export default function ProductSummary({
             )}
 
             <p className="mt-3 text-[13px] leading-5 text-slate-700 sm:text-sm sm:leading-6">
-              {aiData.summary || "No summary was returned."}
+              {aiData.nutrition_panel
+                ? (aiData.nutrition_validation?.status === "needs_verification"
+                  ? "Check the printed nutrition heading and quantities above to see the result."
+                  : explainGrade(score))
+                : aiData.summary || "No summary was returned."}
             </p>
 
             {(allergyWarnings.length > 0 || dietaryWarnings.length > 0) && (

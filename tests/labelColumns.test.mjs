@@ -331,3 +331,16 @@ test("rejects pack-only, substituted quantities, and non-calorie unitless values
   const review = { column: usContainer, basis: "per_serving", serving_size: "32g" };
   assert.equal(analyzeLabelColumns(snack, usPanel, review).nutrition_score.grade, null);
 });
+
+test("composite chocolate quantity paragraph and separate RDA paragraph", () => {
+  const result = analyzeLabelColumns({product_category:"chocolate"}, {
+    serving_size:"20 g", columns:[
+      {heading:"Nutrition Information (per 100 g)*", calories:"532 kcal", total_sugar_g:"50.9 g",
+        added_sugar_g:"37.7 g", saturated_fat_g:"18.7 g", protein_g:"7.8 g", sodium_mg:"104 mg"},
+      {heading:"% RDA per serve", added_sugar_g:"15%"},
+    ],
+  });
+  assert.equal(result.nutrition.label_basis, "per_100g");
+  assert.equal(result.nutrition.added_sugar_g, 37.7);
+  assert.equal(result.nutrition_score.grade, "E");
+});
