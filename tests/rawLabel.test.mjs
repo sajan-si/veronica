@@ -10,6 +10,7 @@ test("literal wrapper transcription maps added sugar and fat by name",()=>{
   assert.equal(panel.columns[0].added_sugar_g,"37.7 g");
   assert.equal(panel.columns[0].total_fat_g,"30.4 g");
   assert.equal(panel.columns[0].fiber_g,undefined);
+  assert.equal(panel.columns[0].sodium_mg,"104 mg");
   const result=analyzeLabelColumns(chocolate,panel);
   assert.equal(result.nutrition_score.grade,"E");
   assert.deepEqual(result.nutrition_score.scoreRange,{min:21,max:31});
