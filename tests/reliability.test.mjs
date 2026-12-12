@@ -5,7 +5,7 @@ import {join} from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {parseRawPanel,parseRawColumn} from "../lib/rawLabel.mjs";
-import {analyzeLabelColumns} from "../lib/labelColumns.mjs";
+import {analyzeLabelColumns,analyzeLabelRetry} from "../lib/labelColumns.mjs";
 import {inspectEvidence, readOcrEvidence} from "../lib/ocrEvidence.mjs";
 import {amountsAt,comparisonSnapshot,compareProducts,portionOptions,sumLogged} from "../lib/portions.mjs";
 import {resolveCategory,scoreAnalysis} from "../lib/scoringAdapter.mjs";
@@ -153,4 +153,13 @@ test("plant butters alone do not imply dairy, and peanut warnings stay separate 
   assert.deepEqual(result.dietary,[]);
   assert.ok(preferenceWarnings({ingredients:"cocoa butter, butter"},profile).dietary.length);
   assert.ok(preferenceWarnings({ingredients:"sesame seeds"},{allergies:"sesame"}).conflict);
+});
+
+test("reading only one column on retry cannot erase an earlier conflict",()=>{
+  const first=run({heading,text},{heading:"Per serving",text:"Energy 106 kcal, Protein 1.56 g, Total sugars 10.18 g, Sodium 100 mg"});
+  const retry=analyzeLabelRetry(product,parseRawPanel({columns:[{heading,text:text+", Fibre 1.5 g"}]}),first);
+  assert.equal(retry.nutrition.sodium_mg,null);
+  assert.equal(retry.nutrition.fiber_g,1.5);
+  assert.ok(retry.nutrition_validation.disputed_fields.includes("sodium_mg"));
+  assert.equal(retry.nutrition_score.grade,"E");
 });

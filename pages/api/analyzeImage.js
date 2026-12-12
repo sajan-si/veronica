@@ -1,4 +1,4 @@
-import { analyzeLabelColumns, printedBasis } from "@/lib/labelColumns.mjs";
+import { analyzeLabelColumns, analyzeLabelRetry, printedBasis } from "@/lib/labelColumns.mjs";
 import { rawLabelSchema, parseRawPanel, macroMassConflict } from "@/lib/rawLabel.mjs";
 import { preprocessLabel, extractLabelEvidence } from "@/lib/labelOcr.mjs";
 import { inspectEvidence, reconcileEvidence } from "@/lib/ocrEvidence.mjs";
@@ -425,11 +425,13 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
         nutritionCropUsed = true;
       }
       if (!isUsable(focused) && fallbackKey && fallbackModel) {
-        const alternative = await readLabel(focusedRequest, true);
+        // A provider outage leaves no ingredient or allergen transcript.
+        // Request the whole label in that case, not just its nutrition table.
+        const alternative = await readLabel(data ? focusedRequest : request, true);
         if (isUsable(alternative) || (!data && alternative.data)) {
           focused = alternative;
           provider = "openai";
-          nutritionCropUsed = Boolean(crop);
+          nutritionCropUsed = Boolean(data && crop);
         }
       }
       const recovered = focused?.data;
@@ -442,7 +444,7 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
       } else if (data && recovered?.is_food_product) {
         const candidate = { ...data, nutrition: { ...recovered.nutrition, panel_box: data.nutrition?.panel_box ?? recovered.nutrition?.panel_box ?? null } };
         if (!candidate.product_category || candidate.product_category === "Unknown") candidate.product_category = recovered.product_category;
-        const checked = analyzeLabelColumns(candidate, candidate.nutrition);
+        const checked = analyzeLabelRetry(candidate, candidate.nutrition, label);
         const known = result => Object.values(result?.nutrition || {}).filter(Number.isFinite).length;
         const improves = checked.nutrition_validation.status === "extracted" &&
           (!label || label.nutrition_validation.status !== "extracted" ||
@@ -512,6 +514,10 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
       data.nutrition_mass_conflict = true;
     }
     Object.assign(data, label);
+    // Ignore free-form nutrition and personal claims even if the model
+    // disregards its prompt. Display explanations from scored quantities.
+    data.summary = "";
+    data.user_specific_summary = "";
     for (const key of label.nutrition_validation.disputed_fields || []) {
       reconciliation.confidence[key] = "disputed";
       reconciliation.unresolved.push(key);

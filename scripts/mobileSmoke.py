@@ -49,7 +49,18 @@ try:
         page.wait_for_function("!!navigator.serviceWorker.controller")
         ctx.set_offline(True)
         lookup("7622201761561")
-        page.goto(base + "/home", wait_until="load")
+        # A Chromium worker can retain its own network context even after
+        # page emulation goes offline. Shut down the origin and open a fresh
+        # tab so a cached reader must work without React state or HTTP.
+        server.terminate()
+        server.wait(timeout=8)
+        page.close()
+        page = ctx.new_page()
+        page.set_default_timeout(12000)
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        response = page.goto(base + "/home", wait_until="load")
+        assert response.from_service_worker, "Expected the installed offline reader"
+        print("Offline restart", page.title(), response.status)
         page.locator("#code").fill("7622201761561")
         page.locator("form button").click()
         page.get_by_text("Grade E", exact=False).wait_for()
@@ -57,5 +68,6 @@ try:
         print("Mobile comparison, translation, offline lookup and offline restart passed.")
         browser.close()
 finally:
-    server.terminate()
-    server.wait(timeout=8)
+    if server.poll() is None:
+        server.terminate()
+        server.wait(timeout=8)
