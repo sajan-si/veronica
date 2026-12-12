@@ -1,12 +1,15 @@
 """Exercise the local production build without external accounts or model calls."""
 import os
+from base64 import b64encode
 import subprocess
 from time import sleep
 from playwright.sync_api import sync_playwright
 
-# Synthetic test configuration only. No real user session or Clerk requests.
-env = dict(os.environ, CLERK_SECRET_KEY="sk_test_placeholder",
-           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_test_ZXhhbXBsZS5jbGVyay5hY2NvdW50cy5kZXYk")
+# A non-routable dummy issuer in production format avoids a development
+# handshake redirect. This test has no secrets and only exercises guest flows.
+issuer = b64encode(b"clerk.example.invalid$").decode().rstrip("=")
+env = dict(os.environ, CLERK_SECRET_KEY="sk_live_placeholder",
+           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_live_" + issuer)
 server = subprocess.Popen(["node_modules/.bin/next", "start", "-H", "localhost", "-p", "3410"], env=env)
 try:
     sleep(2)
@@ -20,14 +23,19 @@ try:
         page.on("response", lambda r: print("HTTP", r.status, r.url[:120]) if r.status >= 400 else None)
         page.on("pageerror", lambda error: print("Browser error", str(error)[:320]))
         base = "http://localhost:3410"
+        page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base + "/") else r.abort())
         page.route("**/api/alternatives", lambda r: r.fulfill(json={"success":True,"data":{"alternatives":[]}}))
         page.goto(base + "/dashboard/BarcodeScanning", wait_until="networkidle")
+        assert page.url.startswith(base + "/dashboard/"), "Unexpected redirect"
 
         def lookup(code):
             page.locator('input[placeholder*="barcode"]').fill(code)
             page.get_by_role("button", name="Search", exact=True).click()
             page.get_by_text("Scan Another Product", exact=True).wait_for()
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Page overflows a phone screen"
+            overflow = page.evaluate("""Array.from(document.querySelectorAll('body *'))
+              .filter(el => el.getBoundingClientRect().right > innerWidth + 1)
+              .map(el => el.tagName + ' ' + el.className).slice(0,5)""")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), overflow
 
         lookup("7622201761561")
         page.get_by_text("7.54 g", exact=True).first.wait_for()

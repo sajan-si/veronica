@@ -1,6 +1,8 @@
 // Evaluate identical labelled images across OCR engines using literal transcriptions.
 // Input JSON: [{id,expected:{field:"50.9 g",...},expectedBasis:"per_100g",
 //              engines:{qwen:{basis:"per_100g",text:"..."},tesseract:{text:"..."},paddle:{text:"..."}}}]
+// Optional expectedGrade on each sample and measured grade, durationMs and error
+// on each result. Grades must come from the application, never a model guess.
 // Each expected field can be null to test hallucinated values on absent fields.
 // Run: node scripts/benchmarkOcr.mjs /path/to/results.json
 import {readFile} from "node:fs/promises";
@@ -21,13 +23,27 @@ function norm(raw,key){
 if(!process.argv[2])throw Error("Usage: node scripts/benchmarkOcr.mjs results.json");
 const samples=JSON.parse(await readFile(process.argv[2],"utf8"));
 if(!Array.isArray(samples)||!samples.length)throw Error("At least one sample is required");
-const summary={};
+const summary=Object.create(null);
+const engines=new Set(samples.flatMap(sample=>Object.keys(sample?.engines || {})));
+if(!engines.size) throw Error("At least one named engine is required");
 for(const sample of samples){
   if(!sample.id||!sample.expectedBasis||!sample.expected||!sample.engines)throw Error("Invalid sample");
-  for(const [engine,result] of Object.entries(sample.engines)){
-    const s=summary[engine]??={samples:0,basisCorrect:0,known:0,correct:0,wrong:0,missing:0,absent:0,invented:0,disagreements:[]};
+  if(!Object.hasOwn(headings,sample.expectedBasis))throw Error("Invalid reference basis");
+  for(const engine of engines){
+    const result=Object.hasOwn(sample.engines,engine) ? sample.engines[engine] : null;
+    const s=summary[engine]??={samples:0,failed:0,timed:0,durations:[],gradesExpected:0,gradesCorrect:0,gradesWrong:0,gradesMissing:0,basisCorrect:0,known:0,correct:0,wrong:0,missing:0,absent:0,invented:0,disagreements:[]};
     s.samples++;
-    const e=result.basis&&headings[result.basis] ? {basis:result.basis,cells:parseRawColumn({heading:headings[result.basis],text:result.text})}:readOcrEvidence(result.text);
+    if(Number.isFinite(result?.durationMs)&&result.durationMs>=0)s.durations.push(result.durationMs);
+    const failed=!!result?.error || typeof result?.text!=="string" || !result.text.trim();
+    if(failed)s.failed++;
+    if(sample.expectedGrade!=null){
+      if(!/^[A-E]$/.test(sample.expectedGrade))throw Error("Invalid reference grade");
+      s.gradesExpected++;
+      if(failed||!result.grade)s.gradesMissing++;
+      else if(result.grade===sample.expectedGrade)s.gradesCorrect++;
+      else s.gradesWrong++;
+    }
+    const e=failed ? {basis:null,cells:{}} : Object.hasOwn(headings,result.basis) ? {basis:result.basis,cells:parseRawColumn({heading:headings[result.basis],text:result.text})}:readOcrEvidence(result.text);
     const basisCorrect=e.basis===sample.expectedBasis;
     if(basisCorrect)s.basisCorrect++;
     for(const [field,expected] of Object.entries(sample.expected)){
@@ -45,6 +61,11 @@ for(const sample of samples){
   }
 }
 for(const s of Object.values(summary)){
+  s.durations.sort((a,b)=>a-b);
+  s.timed=s.durations.length;
+  s.p95Ms=s.durations[Math.ceil(s.timed*0.95)-1]??null;
+  delete s.durations;
+  s.gradeAccuracyPercent=s.gradesExpected?100*s.gradesCorrect/s.gradesExpected:null;
   s.exactExtractionPercent=s.known?100*s.correct/s.known:null;
   s.basisAccuracyPercent=s.samples?100*s.basisCorrect/s.samples:null;
   s.falseFillPercent=s.absent?100*s.invented/s.absent:null;

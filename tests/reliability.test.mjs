@@ -1,3 +1,7 @@
+import {execFileSync} from "node:child_process";
+import {mkdtempSync, writeFileSync, rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {parseRawPanel,parseRawColumn} from "../lib/rawLabel.mjs";
@@ -114,4 +118,39 @@ test("saved reports expire and exclude profiles, photos and generated personal t
   assert.equal(row.data.profile,undefined);assert.equal(row.data.photo,undefined);
   assert.equal(row.data.user_specific_summary,undefined);
   assert.equal(savedReport(barcode,{...report,nutrition_source:"package_scan"}),null);
+});
+
+test("the benchmark counts timeouts and omitted engines against the same references",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"veronica-eval-"));
+  try {
+    const file=join(dir,"fixture.json");
+    const record={expectedBasis:"per_100g",expected:{protein_g:"7.8 g"},expectedGrade:"E"};
+    const found={text:"Per 100 g Protein 7.8 g",durationMs:520,grade:"E"};
+    writeFileSync(file,JSON.stringify([
+      {id:"a",...record,engines:{a:found,b:{...found,grade:"B"}}},
+      {id:"b",...record,engines:{a:{error:"timeout",durationMs:8000}}},
+    ]));
+    const {a,b}=JSON.parse(execFileSync(process.execPath,["scripts/benchmarkOcr.mjs",file]));
+    for (const result of [a,b]) {
+      assert.equal(result.samples,2);
+      assert.equal(result.failed,1);
+      assert.equal(result.missing,1);
+      assert.equal(result.gradesMissing,1);
+      assert.equal(result.exactExtractionPercent,50);
+    }
+    assert.equal(a.p95Ms,8000);
+    assert.equal(a.gradeAccuracyPercent,50);
+    assert.equal(b.timed,1);
+    assert.equal(b.gradesWrong,1);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+test("plant butters alone do not imply dairy, and peanut warnings stay separate from tree nuts",()=>{
+  const profile={allergies:"milk, tree nuts, peanut",dietaryPreferences:"Vegan"};
+  const result=preferenceWarnings({ingredients:"cocoa butter, peanut butter",traces:"milk"},profile);
+  assert.deepEqual(result.direct,["peanut"]);
+  assert.deepEqual(result.possible,["milk"]);
+  assert.deepEqual(result.dietary,[]);
+  assert.ok(preferenceWarnings({ingredients:"cocoa butter, butter"},profile).dietary.length);
+  assert.ok(preferenceWarnings({ingredients:"sesame seeds"},{allergies:"sesame"}).conflict);
 });
