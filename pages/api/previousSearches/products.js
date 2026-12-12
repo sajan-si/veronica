@@ -9,7 +9,16 @@ export const config = {
   },
 };
 
+// Embedded thumbnails inherit the record's access controls. Only public
+// catalogue images may be loaded directly from an external host.
+function thumbnail(value) {
+  if (typeof value !== "string") return null;
+  if (/^https:\/\/images\.openfoodfacts\.org\//i.test(value)) return value;
+  return value.length <= 32000 && /^data:image\/webp;base64,UklGR[A-Za-z0-9+/]+=*$/.test(value) ? value : null;
+}
+
 export default async function handler(req, res) {
+  res.setHeader?.("Cache-Control","private, no-store");
   const { userId } = getAuth(req);
 
   if (!userId) {
@@ -18,7 +27,8 @@ export default async function handler(req, res) {
 
   if (req.method === "POST") {
     const { productName, imageFrontUrl, imageNutritionImage, aiData } =
-      req.body;
+      req.body || {};
+    if (!aiData || typeof aiData !== "object" || Array.isArray(aiData)) return res.status(400).json({error:"Missing scan."});
 
     try {
       await prisma.userProfile.upsert({
@@ -35,8 +45,8 @@ export default async function handler(req, res) {
         data: {
           userId,
           productName: productName || "Unknown product",
-          imageFrontUrl: imageFrontUrl || null,
-          imageNutritionImage: imageNutritionImage || null,
+          imageFrontUrl: thumbnail(imageFrontUrl),
+          imageNutritionImage: thumbnail(imageNutritionImage),
           aiData,
         },
       });
@@ -78,10 +88,15 @@ export default async function handler(req, res) {
     try {
       const searches = await prisma.productSearch.findMany({
         where: { userId },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 25,
+        ...(typeof req.query?.cursor === "string" ? {cursor:{id:req.query.cursor},skip:1} : {}),
+        select: {id:true,productName:true,createdAt:true,imageFrontUrl:true,imageNutritionImage:true,aiData:true},
       });
 
-      return res.status(200).json(searches);
+      return res.status(200).json(searches.map(row => ({
+        ...row, imageFrontUrl:thumbnail(row.imageFrontUrl), imageNutritionImage:thumbnail(row.imageNutritionImage),
+      })));
     } catch (error) {
       console.error("Failed to fetch product searches:", error);
 

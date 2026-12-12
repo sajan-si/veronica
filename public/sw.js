@@ -1,5 +1,5 @@
-const CACHE_NAME = "veronica-shell-v3";
-const STATIC_ASSETS = ["/manifest.webmanifest", "/veronica-brand.png", "/icon.svg", "/flan-worker.js"];
+const CACHE_NAME = "veronica-shell-v5-1";
+const STATIC_ASSETS = ["/offline.html", "/offline-store.mjs", "/offline-reader.mjs", "/manifest.webmanifest", "/veronica-brand.png", "/icon.svg", "/flan-worker.js"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -39,7 +39,10 @@ self.addEventListener("fetch", (event) => {
   }
   if (url.origin !== self.location.origin) return;
 
-  event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
-  );
+  if (event.request.mode === "navigate") {
+    event.respondWith(fetch(event.request).catch(() => caches.match("/offline.html")));
+  } else if (STATIC_ASSETS.includes(url.pathname)) {
+    event.respondWith(caches.match(event.request).then(hit => hit || fetch(event.request)));
+  }
+  // No authenticated pages, profile data or analysis requests enter CacheStorage.
 });

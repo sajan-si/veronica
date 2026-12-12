@@ -1,122 +1,61 @@
 "use client";
-
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useUserProfile } from "@/context/UserProfileContext";
-import { toast } from "react-toastify";
 
-const UserProfile = () => {
-  const { profile, setProfile } = useUserProfile();
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [diseases, setDiseases] = useState("");
-  const [allergies, setAllergies] = useState("");
-  const [dietaryPreferences, setDietaryPreferences] = useState("");
-
-  useEffect(() => {
-    if (profile) {
-      setName(profile.name || "");
-      setEmail(profile.email || "");
-      setDiseases(profile.diseases || "");
-      setAllergies(profile.allergies || "");
-      setDietaryPreferences(profile.dietaryPreferences || "");
-    }
-  }, [profile]);
-
-  const handleSave = async () => {
+const diets = ["","Vegetarian","Non-vegetarian","Vegan","Gluten-free"];
+function ProfileEditor({account,saveAccount}) {
+  const [draft,setDraft] = useState(account);
+  const [busy,setBusy] = useState(false);
+  const [notice,setNotice] = useState("");
+  const {members,active} = draft.household;
+  const selected = active ? members[active-1] : draft;
+  function household(next) {
+    setNotice("");
+    setDraft({...draft,household:{members,active,...next}});
+  }
+  function change(key,value) {
+    const edited = {...selected,[key]:value};
+    setNotice("");
+    if (!active) setDraft(edited);
+    else household({members:members.map((member,i) => i+1 === active ? edited : member)});
+  }
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
     try {
-      const updatedProfile = {
-        ...profile,
-        name: name.trim() || "Guest User",
-        email: email.trim() || "guest@example.com",
-        diseases,
-        allergies,
-        dietaryPreferences,
-      };
-
-      localStorage.setItem("veronica-profile", JSON.stringify(updatedProfile));
-      setProfile(updatedProfile);
-      toast.success("Profile updated");
-    } catch (error) {
-      toast.error("Failed to update profile");
-    }
-  };
-
-  return (
-    <div className="app-canvas flex items-center justify-center">
-      <div className="glass-panel w-full max-w-xl p-6 sm:p-8">
-        <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-yellow-300 via-lime-400 to-emerald-600 text-2xl font-bold text-white shadow-lg shadow-emerald-900/15">
-            ♥
-          </div>
-          <h2 className="text-3xl font-semibold tracking-[-.04em] text-slate-900">Health Profile</h2>
-        </div>
-
-        <div className="space-y-5">
-          <div>
-            <label className="mb-2 block text-sm font-semibold text-slate-700">Name</label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="glass-input mt-1 block"
-              placeholder="Enter your name"
-            />
-          </div>
-
-          <div>
-            <label className="mb-2 block text-sm font-semibold text-slate-700">Email</label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="glass-input mt-1 block"
-              placeholder="Enter your email"
-            />
-          </div>
-
-          <div>
-            <label className="mb-2 block text-sm font-semibold text-slate-700">Diseases</label>
-            <input
-              type="text"
-              value={diseases}
-              onChange={(e) => setDiseases(e.target.value)}
-              className="glass-input mt-1 block"
-              placeholder="e.g. Diabetes, Hypertension"
-            />
-          </div>
-
-          <div>
-            <label className="mb-2 block text-sm font-semibold text-slate-700">Dietary preferences</label>
-            <input
-              type="text"
-              value={dietaryPreferences}
-              onChange={(e) => setDietaryPreferences(e.target.value)}
-              className="glass-input mt-1 block"
-              placeholder="e.g. Vegetarian, Vegan, Gluten-free"
-            />
-          </div>
-
-          <div>
-            <label className="mb-2 block text-sm font-semibold text-slate-700">Allergies</label>
-            <input
-              type="text"
-              value={allergies}
-              onChange={(e) => setAllergies(e.target.value)}
-              className="glass-input mt-1 block"
-              placeholder="e.g. Peanuts, Gluten"
-            />
-          </div>
-
-          <button
-            onClick={handleSave}
-            className="liquid-glass-button mt-2 w-full py-4 text-base"
-          >
-            Save Profile
-          </button>
-        </div>
+      await saveAccount(draft);
+      setNotice("Saved. Scans use the selected profile.");
+    } catch (err) { setNotice(err.message || "Please try again."); }
+    finally { setBusy(false); }
+  }
+  const diet = selected.dietaryPreferences || "";
+  return <form className="glass-panel mx-auto max-w-xl p-5 sm:p-8" onSubmit={save}>
+    <p className="eyebrow">Food preferences</p>
+    <h1 className="mt-2 text-2xl font-bold">Who is scanning?</h1>
+    <p className="my-3 text-sm">Select a profile for diet and allergy notices. The nutrition grade stays the same. Food logs belong to the signed-in account.</p>
+    <fieldset disabled={busy} className="space-y-4 text-sm font-semibold">
+      <div className="flex flex-wrap gap-2">
+        {[draft,...members].map((person,i) => <button key={i} type="button" aria-pressed={i===active}
+          className={i===active?"liquid-glass-button px-4 py-2":"rounded-full bg-white/70 px-4 py-2"}
+          onClick={()=>household({active:i})}>{person.name || (i ? "New member" : "Me")}</button>)}
+        {members.length<10 && <button type="button" className="p-2 underline" onClick={()=>household({active:members.length+1,members:[...members,{name:"",allergies:"",dietaryPreferences:""}]})}>+ Add family</button>}
       </div>
-    </div>
-  );
-};
-
-export default UserProfile;
+      <label className="block">Name<input className="glass-input mt-1" maxLength={80} required={!!active} value={selected.name || ""} onChange={e=>change("name",e.target.value)}/></label>
+      {!active && <><label className="block">Email<input className="glass-input mt-1" type="email" maxLength={254} value={draft.email || ""} onChange={e=>change("email",e.target.value)}/></label>
+        <label className="block">Personal health notes (optional)<input className="glass-input mt-1" maxLength={500} value={draft.diseases || ""} onChange={e=>change("diseases",e.target.value)}/></label></>}
+      <label className="block">Diet<select className="glass-input mt-1" value={diet} onChange={e=>change("dietaryPreferences",e.target.value)}>
+        {(!diets.includes(diet)?[...diets,diet]:diets).map(value=><option key={value} value={value}>{value || "No preference"}</option>)}
+      </select></label>
+      <label className="block">Allergies, separated by commas<input className="glass-input mt-1" placeholder="Milk, peanuts, soy" maxLength={500} value={selected.allergies || ""} onChange={e=>change("allergies",e.target.value)}/></label>
+      {active>0 && <button className="text-red-800 underline" type="button" onClick={()=>household({active:0,members:members.filter((_,i)=>i+1!==active)})}>Remove this member from draft</button>}
+      <button type="submit" className="liquid-glass-button w-full py-3">{busy?"Saving…":"Save profiles and selection"}</button>
+    </fieldset>
+    <p className="mt-3 text-sm" role="status">{notice}</p>
+    <p className="mt-2 text-xs">Profiles are saved to your account. Health notes stay out of image analysis. Check the original packet for allergen details.</p>
+  </form>;
+}
+export default function UserProfile() {
+  const {loading,userId,error,account,saveAccount} = useUserProfile();
+  return <main className="app-canvas">{loading || error || !userId ? <p role="status" className="glass-panel mx-auto max-w-lg p-6">{loading?"Loading profile…":error || "Sign in to save preferences."}</p>
+    : <ProfileEditor key={userId} account={account} saveAccount={saveAccount}/>}</main>;
+}

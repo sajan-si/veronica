@@ -1,3 +1,5 @@
+import { preferenceWarnings } from "../../../lib/preferences.mjs";
+import { amountsAt } from "../../../lib/portions.mjs";
 const OFF_BASE_URL = "https://world.openfoodfacts.org";
 const OFF_USER_AGENT = "Veronica/1.0 (healthy alternatives; https://veronica-steel.vercel.app)";
 
@@ -25,43 +27,12 @@ function sodiumMilligramsFromGrams(value) {
   return grams == null ? null : grams * 1000;
 }
 
-function parseServingGrams(value) {
-  const match = String(value || "").replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(g|gram|grams)\b/i);
-  return match ? Number(match[1]) : null;
-}
-
 function currentPer100g(product) {
-  const direct = product?.nutrients_per_100g || product?.nutriments_per_100g;
-  if (direct && typeof direct === "object") {
-    return {
-      sugar: finite(direct.sugars ?? direct.sugar),
-      sodium: finite(direct.sodium_mg) ?? sodiumMilligramsFromGrams(direct.sodium),
-      saturatedFat: finite(direct.saturated_fat),
-      transFat: finite(direct.trans_fat),
-      calories: finite(direct.energy_kcal ?? direct["energy-kcal"]),
-      fiber: finite(direct.fiber),
-      protein: finite(direct.proteins ?? direct.protein),
-    };
-  }
-
-  const nutrition = product?.nutrition || {};
-  const servingGrams = parseServingGrams(nutrition.serving_size);
-  const basis = nutrition.label_basis;
-  const values = {
-    sugar: finite(nutrition.total_sugar_g),
-    sodium: finite(nutrition.sodium_mg),
-    saturatedFat: finite(nutrition.saturated_fat_g),
-    transFat: finite(nutrition.trans_fat_g),
-    calories: finite(nutrition.calories),
-    fiber: finite(nutrition.fiber_g),
-    protein: finite(nutrition.protein_g),
-  };
-  if (basis === "per_100g") return values;
-  if (basis === "per_serving" && servingGrams && servingGrams > 0) {
-    const factor = 100 / servingGrams;
-    return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value == null ? null : Math.round(value * factor * 100) / 100]));
-  }
-  return null;
+  // This catalogue currently supports solid comparisons only.
+  const n = amountsAt(product,100,"g");
+  if (!n) return null;
+  return {sugar:n.total_sugar_g, sodium:n.sodium_mg, saturatedFat:n.saturated_fat_g,
+    calories:n.calories, fiber:n.fiber_g, protein:n.protein_g};
 }
 
 function categoryTag(product) {
@@ -74,6 +45,8 @@ function categoryTag(product) {
 function normalizeCategoryTag(value) {
   const raw = String(value || "").toLowerCase().trim().replace(/^en:/, "");
   const aliases = {
+    chocolate: "chocolates", "milk chocolate":"milk-chocolates",
+    "composite chocolate":"chocolates", biscuit:"biscuits", curd:"curds", dahi:"curds",
     "potato chips": "chips-and-fries",
     chips: "chips-and-fries",
     crisps: "chips-and-fries",
@@ -89,7 +62,8 @@ function normalizeCategoryTag(value) {
     sauces: "sauces",
     frozen: "frozen-foods",
   };
-  return aliases[raw] || raw;
+  const tag = Object.hasOwn(aliases,raw) ? aliases[raw] : raw.replace(/\s+/g,"-");
+  return /^(?:unknown|foods?|snacks?|sweet-snacks|salty-snacks|dairies|beverages|frozen-foods|processed-foods|sauces|desserts|confectioneries)$/.test(tag) ? null : tag;
 }
 
 function categoryBucket(product) {
@@ -113,7 +87,7 @@ function normalizedCandidate(product) {
     brand: product?.brands || "",
     image: product?.image_front_url || product?.image_url || null,
     nutriscore: product?.nutriscore_grade || null,
-    categories: Array.isArray(product?.categories_tags_en) ? product.categories_tags_en : [],
+    categories: Array.isArray(product?.categories_tags) ? product.categories_tags : (Array.isArray(product?.categories_tags_en) ? product.categories_tags_en : []),
     ingredients: product?.ingredients_text || product?.ingredients_text_en || "",
     allergens: [...(Array.isArray(product?.allergens_tags) ? product.allergens_tags : []), ...(Array.isArray(product?.traces_tags) ? product.traces_tags : [])].join(" "),
     nutrients: {
@@ -129,24 +103,8 @@ function normalizedCandidate(product) {
 }
 
 function preferenceConflict(candidate, profile) {
-  const text = [candidate.ingredients, candidate.allergens].join(" ").toLowerCase();
-  const preferences = String(profile?.dietaryPreferences || "").toLowerCase();
-  const allergies = String(profile?.allergies || "").split(/[,;]+/).map((item) => item.trim().toLowerCase()).filter(Boolean);
-  if ((allergies.length || /vegan|vegetarian|gluten[- ]?free/.test(preferences)) && !String(candidate.ingredients || "").trim()) return true;
-  const known = {
-    peanut: /peanut|groundnut/, nuts: /almond|cashew|hazelnut|walnut|pistachio|nut/,
-    milk: /milk|whey|casein|lactose/, egg: /egg|albumin/, soy: /soy|soya/,
-    gluten: /wheat|barley|rye|malt|gluten/, fish: /fish|anchovy|tuna|salmon/,
-    shellfish: /shrimp|prawn|crab|lobster|shellfish/,
-  };
-  for (const allergy of allergies) {
-    const pattern = known[allergy];
-    if (pattern ? pattern.test(text) : text.includes(allergy)) return true;
-  }
-  if (/vegan/.test(preferences) && /milk|whey|casein|gelatin|egg|honey|meat|chicken|fish|anchovy/.test(text)) return true;
-  if (/\bvegetarian\b/.test(preferences) && !/\bnon[- ]vegetarian\b/.test(preferences) && /gelatin|meat|chicken|beef|pork|fish|anchovy/.test(text)) return true;
-  if (/gluten[- ]?free/.test(preferences) && /wheat|barley|rye|malt|gluten/.test(text)) return true;
-  return false;
+  const warnings = preferenceWarnings(candidate,profile || {});
+  return warnings.conflict || (warnings.hasPreferences && !candidate.ingredients.trim());
 }
 
 function scoreCandidate(current, candidate, bucket) {
@@ -182,20 +140,20 @@ export default async function handler(req, res) {
     if (!category) return res.status(200).json({ success: true, data: { alternatives: [], message: "Veronica could not identify a sufficiently specific product category." } });
 
     const params = new URLSearchParams({
-      categories_tags_en: category, page: "1", page_size: "24", sort_by: "popularity_key",
-      fields: "code,product_name,product_name_en,brands,image_front_url,nutriscore_grade,nutriments,ingredients_text,ingredients_text_en,allergens_tags,traces_tags,categories_tags_en",
+      categories_tags: "en:" + category, countries_tags: "en:india", page: "1", page_size: "24", sort_by: "popularity_key",
+      fields: "code,product_name,product_name_en,brands,image_front_url,nutriscore_grade,nutriments,ingredients_text,ingredients_text_en,allergens_tags,traces_tags,categories_tags,categories_tags_en,nutrition_data_per",
     });
     const response = await fetch(OFF_BASE_URL + "/api/v2/search?" + params.toString(), { headers: { "User-Agent": OFF_USER_AGENT }, signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error("Open Food Facts search failed with HTTP " + response.status);
     const payload = await response.json();
-    const candidates = Array.isArray(payload?.products) ? payload.products.map(normalizedCandidate) : [];
+    const candidates = Array.isArray(payload?.products) ? payload.products.filter(p => !/^100\s*ml$/i.test(p.nutrition_data_per || "")).map(normalizedCandidate) : [];
     const currentBarcode = String(product?.barcode || product?.code || "");
     const bucket = categoryBucket(product);
     const ranked = candidates
       .filter((candidate) => candidate.barcode && candidate.barcode !== currentBarcode)
       .filter((candidate) => candidate.name && candidate.name !== "Unknown product")
-      .filter((candidate) => !/\bwater(s)?\b/i.test(candidate.name) || /water/.test(category))
-      .filter((candidate) => !candidate.categories.length || candidate.categories.some(tag => String(tag).replace(/^en:/i, "") === category))
+      .filter((candidate) => !/\b(waters?|eau|aqua)\b/i.test(candidate.name) && !candidate.categories.some(tag => /(?:waters?|beverages|drinks)$/i.test(tag)))
+      .filter((candidate) => candidate.categories.some(tag => normalizeCategoryTag(tag) === category))
       .filter((candidate) => Object.values(candidate.nutrients).some((value) => value != null))
       .filter((candidate) => !preferenceConflict(candidate, profile))
       .map((candidate) => ({ ...candidate, ...scoreCandidate(current, candidate, bucket) }))

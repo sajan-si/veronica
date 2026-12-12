@@ -1,7 +1,7 @@
 name: Veronica validation
 on:
   push:
-    branches: ["improve/**"]
+    branches: [main, "improve/**"]
   pull_request:
     branches: [main]
 permissions:
@@ -9,6 +9,18 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: runner
+          POSTGRES_PASSWORD: localtest
+          POSTGRES_DB: verification
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U runner -d verification"
+          --health-interval 5s --health-timeout 4s --health-retries 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,6 +28,15 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
+      - name: Rehearse migrations on disposable PostgreSQL
+        run: npm run db:deploy
+        env:
+          DATABASE_URL: postgresql://runner:localtest@localhost:5432/verification
       - run: npm test
       - run: npm run lint
       - run: npm run build
+      - name: Check the mobile and offline flows
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install chromium
+          python scripts/mobileSmoke.py

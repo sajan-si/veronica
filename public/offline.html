@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Veronica · Saved barcodes</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#e7f3f2;color:#15273a;font:16px/1.5 system-ui}
+main{max-width:32rem;margin:6vh auto;padding:24px}h1{font-size:1.8rem;margin:.6rem 0}strong{color:#075b4c}
+input,button{border-radius:1rem;padding:14px;font:inherit;width:100%;margin-bottom:.6rem;border:1px solid #739691}
+button{background:#085d50;color:white;font-weight:650;cursor:pointer}button[hidden],video[hidden]{display:none}
+video{width:100%}#report{white-space:pre-wrap;background:white;border-radius:1rem;padding:1rem;overflow-wrap:anywhere}
+a{color:#084b42}
+</style>
+</head><body><main>
+<strong>VERONICA · OFFLINE</strong><h1>Saved barcodes</h1>
+<p>Look up a packet scanned on this device within seven days. Connect to scan new labels or use personal checks.</p>
+<video hidden playsinline muted></video>
+<button id="camera" hidden>Scan a barcode</button>
+<form><label for="code">Barcode</label><input id="code" inputmode="numeric" pattern="[0-9]{8,14}" required><button>Find saved report</button></form>
+<p role="status" id="report">No packet selected.</p>
+<a href="/dashboard/BarcodeScanning">Reconnect to Veronica</a>
+<script type="module" src="/offline-reader.mjs"></script></main></body></html>

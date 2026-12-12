@@ -1,10 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 
 async function loadHandler() {
-  const source = await readFile(new URL("../pages/api/alternatives/index.js", import.meta.url), "utf8");
-  return (await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"))).default;
+  return (await import("../pages/api/alternatives/index.js")).default;
 }
 async function invoke(nutrition, candidates) {
   const handler = await loadHandler();
@@ -17,7 +15,7 @@ async function invoke(nutrition, candidates) {
     return res.body.data.alternatives;
   } finally {globalThis.fetch=previousFetch;}
 }
-const candidate=(code,nutriments)=>({code,product_name:"Candidate "+code,nutriments});
+const candidate=(code,nutriments)=>({code,categories_tags:["en:chocolates"],product_name:"Candidate "+code,nutriments});
 
 test("missing alternative sugar is not falsely reported as 100 percent lower",async()=>{
   const results=await invoke({total_sugar_g:55.3,sodium_mg:125},[
@@ -54,4 +52,14 @@ test("rejects an alternative with worse net nutrition despite a sugar improvemen
 test("does not suggest water as a chocolate substitute",async()=>{
   const results=await invoke({total_sugar_g:50},[{code:"water",product_name:"Mineral water",nutriments:{sugars_100g:0}}]);
   assert.deepEqual(results,[]);
+});
+
+test("uncategorised French water and unrelated foods cannot enter a chocolate comparison",async()=>{
+  const candidates=[
+    {code:"water",product_name:"Cristaline Eau De Source",nutriments:{sugars_100g:0}},
+    {code:"missing",product_name:"Unknown snack",nutriments:{sugars_100g:1}},
+    {...candidate("other",{sugars_100g:1}),categories_tags:["en:biscuits"]},
+    {...candidate("drink",{sugars_100g:1}),categories_tags:["en:chocolates","en:beverages"]},
+  ];
+  assert.deepEqual(await invoke({total_sugar_g:50},candidates),[]);
 });

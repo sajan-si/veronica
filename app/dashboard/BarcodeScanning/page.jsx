@@ -17,60 +17,11 @@ import { makeNativeBarcodeDetector, firstDetectedRetailBarcode } from "@/lib/nat
 import { usableProductImage } from "@/lib/nutritionDisplay.mjs";
 import { analyzeFoodLabel } from "@/lib/foodLabelUpload.mjs";
 
-const BARCODE_CACHE_DB = "veronica-barcode-cache-v3";
-const BARCODE_CACHE_STORE = "products";
-const BARCODE_CACHE_TTL = 1000 * 60 * 60 * 24 * 7;
+import { clearReports, readReport, saveReport } from "../../../public/offline-store.mjs";
+import { VERSION } from "@/lib/nutritionScoring.mjs";
+
 const SCAN_SUCCESS_ANIMATION_MS = 350;
 const SCAN_THOROUGH_MODE_DELAY_MS = 1000;
-
-function openBarcodeCache() {
-  return new Promise((resolve, reject) => {
-    if (typeof window === "undefined" || !window.indexedDB) {
-      resolve(null);
-      return;
-    }
-    const request = window.indexedDB.open(BARCODE_CACHE_DB, 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(BARCODE_CACHE_STORE, { keyPath: "barcode" });
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function getCachedBarcode(barcode) {
-  try {
-    const db = await openBarcodeCache();
-    if (!db) return null;
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(BARCODE_CACHE_STORE, "readonly");
-      const request = tx.objectStore(BARCODE_CACHE_STORE).get(barcode);
-      request.onsuccess = () => {
-        const item = request.result;
-        resolve(item && Date.now() - item.cachedAt < BARCODE_CACHE_TTL ? item.data : null);
-      };
-      request.onerror = () => reject(request.error);
-    });
-  } catch (error) {
-    console.warn("Barcode cache read failed:", error);
-    return null;
-  }
-}
-
-async function cacheBarcode(barcode, data) {
-  try {
-    const db = await openBarcodeCache();
-    if (!db) return;
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(BARCODE_CACHE_STORE, "readwrite");
-      tx.objectStore(BARCODE_CACHE_STORE).put({ barcode, data, cachedAt: Date.now() });
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch (error) {
-    console.warn("Barcode cache write failed:", error);
-  }
-}
 
 const BarcodeScanning = () => {
   const [scanning, setScanning] = useState(false);
@@ -368,7 +319,7 @@ const BarcodeScanning = () => {
   // GET PRODUCT
   // =====================================================
 
-  const getResult = async (barcode) => {
+  const getResult = async (barcode,refresh=false) => {
     if (!barcode || !String(barcode).trim()) {
       toast.error("Barcode is required");
       return;
@@ -382,13 +333,18 @@ const BarcodeScanning = () => {
 
       setLookupIssue(null);
 
-      const cachedProduct = await getCachedBarcode(cleanBarcode);
+      const cached = refresh ? null : await readReport(cleanBarcode);
+      if (requestId !== analysisRequestRef.current) return;
+      if (cached?.data.nutrition_score.algorithmVersion === VERSION) {
+        setProductName(cached.data.product_name || "Saved product");
+        setImageFrontUrl("");
+        setImageNutritionImage("");
+        setAiData({...cached.data, savedAt: cached.savedAt, offline: !navigator.onLine});
+        return;
+      }
+      if (!navigator.onLine) throw Error("Connect once to scan this new barcode.");
       let response;
-
-      if (cachedProduct) {
-        response = { success: true, data: cachedProduct, cached: true };
-        toast.success("Product found in offline cache");
-      } else {
+      {
         const result = await fetch(
           `/api/scanBarcode/${encodeURIComponent(cleanBarcode)}`
         );
@@ -405,11 +361,6 @@ const BarcodeScanning = () => {
       }
 
       if (requestId !== analysisRequestRef.current) return;
-
-      // Offline caching is best-effort; do not hold up the product result.
-      void cacheBarcode(cleanBarcode, response.data);
-
-      toast.success("Product Found");
 
       const product = response.data;
 
@@ -447,18 +398,11 @@ const BarcodeScanning = () => {
     try {
       setLoading(true);
 
-      const requestProfile = {
-        diseases: profile?.diseases || "",
-        allergies: profile?.allergies || "",
-        dietaryPreferences: profile?.dietaryPreferences || "",
-      };
-
       const response = await fetch("/api/analyzeBarcode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           product,
-          profile: requestProfile,
           quick: true,
         }),
       });
@@ -472,6 +416,7 @@ const BarcodeScanning = () => {
       }
 
       setAiData(result.data);
+      void saveReport(barcode,result.data);
       toast.success("Nutrition result ready!");
 
       if (result.data.analysis_pending) {
@@ -482,7 +427,7 @@ const BarcodeScanning = () => {
             const detailResponse = await fetch("/api/analyzeBarcode", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ product, profile: requestProfile }),
+              body: JSON.stringify({ product }),
               signal: AbortSignal.timeout(30000),
             });
             if (!detailResponse.ok) throw new Error("Detailed analysis unavailable");
@@ -558,8 +503,11 @@ const BarcodeScanning = () => {
       if (requestId !== analysisRequestRef.current) return;
       const scannedIngredients =
         Array.isArray(scan.ingredients) && scan.ingredients.length > 0;
-      const scannedNutrition = Boolean(scan.nutrition_panel?.columns?.length ||
-        scan.nutrition_source === "package_scan");
+      const scannedNutrition = scan.nutrition_source === "package_scan";
+      if (!scannedNutrition && !scannedIngredients && !scan.allergens && !scan.package_quantity) {
+        toast.info("No additional details were clear enough. Your barcode result is unchanged.");
+        return;
+      }
 
       setAiData((current) => {
         if (!current) return scan;
@@ -600,12 +548,16 @@ const BarcodeScanning = () => {
                 user_specific_summary: scan.user_specific_summary,
               }
             : {}),
+          allergens: scan.allergens || current.allergens,
           ingredients: nextIngredients,
           ingredients_source: ingredientsSource,
           nutrition: nextNutrition,
           nutrition_source: nutritionSource,
           ...(scannedNutrition ? {
             nutrition_panel:scan.nutrition_panel,
+            nutrition_crosscheck:scan.nutrition_crosscheck,
+            nutrition_confidence:scan.nutrition_confidence,
+            savedAt:null,
             nutrition_scan_product:{product_category:scan.product_category, product_name:scan.product_name},
             nutrition_review:null,
           } : {}),
@@ -854,7 +806,7 @@ const BarcodeScanning = () => {
               value={data}
               onChange={(e) => setData(e.target.value.replace(/[^0-9A-Za-z_-]/g, ""))}
               placeholder="Enter barcode manually"
-              className="flex-1 rounded-xl border border-gray-300 bg-white/80 px-4 py-3 outline-none focus:ring-2 focus:ring-emerald-500"
+              className="min-w-0 flex-1 rounded-xl border border-gray-300 bg-white/80 px-4 py-3 outline-none focus:ring-2 focus:ring-emerald-500"
             />
             <button
               onClick={() => handleScan(data)}
@@ -879,20 +831,9 @@ const BarcodeScanning = () => {
             </p>
           )}
 
-          {/* ANALYZE BUTTON */}
-
-          <button
-            onClick={() =>
-              getResult(data)
-            }
-            disabled={!data || loading}
-            className="liquid-glass-button w-full py-3 text-lg disabled:opacity-50"
-          >
-            {loading
-              ? "Processing..."
-              : "Analyze Ingredients"}
-          </button>
-
+          <p className="text-xs text-slate-800">Verified catalogue results are available on this device for 7 days.{" "}
+            <button className="underline" onClick={()=>clearReports().then(()=>toast.success("Saved barcodes cleared")).catch(()=>toast.error("Could not clear saved barcodes"))}>Clear saved barcodes</button>
+          </p>
         </div>
       )}
 
@@ -903,6 +844,10 @@ const BarcodeScanning = () => {
       {aiData && (
         <div className="mt-2 w-full max-w-none sm:mt-6 sm:max-w-4xl">
 
+          {aiData.savedAt && <p className="mx-auto mb-2 max-w-3xl rounded-xl bg-white/80 p-3 text-xs">
+            Saved on this device · {new Date(aiData.savedAt).toLocaleDateString("en-IN")} · {aiData.nutrition_score.algorithmVersion}
+            {!aiData.offline && <button className="ml-3 font-bold underline" onClick={()=>getResult(aiData.barcode,true)}>Refresh online</button>}
+          </p>}
           <ProductSummery
             aiData={aiData}
             productName={productName}

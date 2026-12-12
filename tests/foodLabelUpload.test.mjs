@@ -52,7 +52,7 @@ test("API configuration problems are shown instead of generic invalid JSON", asy
   );
 });
 
-test("successful analysis sends multipart photo and profile", async () => {
+test("successful analysis sends multipart photo without private profile", async () => {
   const image = new File(["image"], "label.jpg", {type:"image/jpeg"});
   const statuses = [];
   const result = await analyzeFoodLabel(image, {allergies:"peanuts"}, {
@@ -61,7 +61,7 @@ test("successful analysis sends multipart photo and profile", async () => {
       assert.equal(url, "/api/analyzeImage");
       assert.equal(options.method, "POST");
       assert.equal(options.body.get("image"), image);
-      assert.equal(JSON.parse(options.body.get("profile")).allergies, "peanuts");
+      assert.equal(options.body.has("profile"), false);
       return new Response(JSON.stringify({success:true,data:{product_name:"Test Food"}}),
         {status:200,headers:{"content-type":"application/json"}});
     },

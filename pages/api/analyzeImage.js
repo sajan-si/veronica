@@ -1,4 +1,4 @@
-import { analyzeLabelColumns } from "@/lib/labelColumns.mjs";
+import { analyzeLabelColumns, printedBasis } from "@/lib/labelColumns.mjs";
 import { rawLabelSchema, parseRawPanel, macroMassConflict } from "@/lib/rawLabel.mjs";
 import { preprocessLabel, extractLabelEvidence } from "@/lib/labelOcr.mjs";
 import { inspectEvidence, reconcileEvidence } from "@/lib/ocrEvidence.mjs";
@@ -158,6 +158,9 @@ export default async function handler(req, res) {
     });
   }
 
+  // Leave time for the HTTP response and never stack multiple full budgets.
+  const deadline = Date.now() + 24000;
+  const remaining = () => Math.max(0, deadline - Date.now());
   let imagePath;
   try {
     const apiKey = process.env.GROQ_API_KEY;
@@ -183,7 +186,7 @@ export default async function handler(req, res) {
         ["image/jpeg", "image/png", "image/webp"].includes(mimetype),
     });
 
-    const [fields, files] = await form.parse(req);
+    const [, files] = await form.parse(req);
 
     const uploadedImage = files.image;
 
@@ -212,20 +215,6 @@ export default async function handler(req, res) {
     const originalBuffer = await fs.promises.readFile(imagePath);
     const prepared = await preprocessLabel(originalBuffer);
     const imageBuffer = prepared.buffer;
-
-    let profile = {};
-
-    try {
-      const profileValue = Array.isArray(fields.profile)
-        ? fields.profile[0]
-        : fields.profile;
-
-      profile = profileValue
-        ? JSON.parse(profileValue)
-        : {};
-    } catch {
-      profile = {};
-    }
 
     const prompt = `
 You are Veronica, a careful food-package analysis assistant.
@@ -298,23 +287,16 @@ Tasks:
 
 9. Describe the visible nutrition facts without making consumption-frequency recommendations.
 
-10. If the user has relevant diseases, allergies, or dietary preferences, provide a personalized summary.
+10. Always return an empty user_specific_summary. Do not generate nutrient amounts in summaries.
 
 11. For "ingredient_explanations", explain only notable additives, preservatives, sweeteners, colors, emulsifiers, flavor enhancers, or other ingredients actually visible in the ingredient list. Keep each explanation short. Return an empty array when none are notable.
-
-User profile:
-${JSON.stringify({
-  diseases: profile?.diseases || null,
-  allergies: profile?.allergies || null,
-  dietaryPreferences: profile?.dietaryPreferences || null,
-})}
 
 IMPORTANT DATA RULES:
 
 - "is_food_product" must be false for unrelated images such as laptops, phones, people, rooms, vehicles, scenery, animals, or non-food documents.
 - Never assign a health rating to a non-food image.
 - Some wrappers print quantities as a paragraph. Collect each nutrient and its unit under the printed basis, such as "Nutrition Information (per 100 g)". Keep the separate "% RDA per serve" paragraph under its own heading. A serving-size line alone does not introduce a quantity column.
-- Transcribe every visible nutrition column separately, with its exact heading. For each column return a literal text string containing nutrient names immediately followed by their printed quantities and units, in the printed order. Do not use JSON keys for individual nutrients. For paragraph labels preserve the literal sentence order. For tables repeat each printed row name with only the value under this column; put each row on its own line. Keep %RDA/%DV in their own column. The server, not you, maps names to nutrition fields. Use an empty columns array when no panel is readable.
+- Transcribe every visible nutrition column separately, with its exact heading. Use the horizontal position of each value under its heading. Do not repeat headings in text. For each column return a literal text string containing nutrient names immediately followed by their printed quantities and units, in the printed order. Do not use JSON keys for individual nutrients. For paragraph labels preserve the literal sentence order. For tables repeat each printed row name with only the value under this column; put each row on its own line. Keep %RDA/%DV in their own column. The server, not you, maps names to nutrition fields. Use an empty columns array when no panel is readable.
 - If a Nutrition Facts table repeats its headers side by side for different nutrient rows, combine the rows under their matching headers. Keep per serving, per container and % Daily Value quantities separate. A bare number under Calories is in kcal. Leave energy with no printed unit or Calories heading null.
 - Include the printed number, decimal precision, unit, and any inequality in each cell (e.g. "910 kJ", "6.20 g", "≤17.17 g"). Units or limits printed on the row or table heading apply to that cell. Keep unreadable cells null. Never borrow a number from a neighbouring column.
 - Copy Energy and Calories with their printed units. If both units are printed, copy both with the Energy row name repeated. Never convert or calculate either. Distinguish salt from sodium and total sugars from added sugars. Copy the exact printed allergen declaration including Contains and May contain in allergens, or null if unreadable; do not infer a declaration from ingredients.
@@ -331,7 +313,7 @@ IMPORTANT DATA RULES:
 - Product category must be a concise broad category supported by the visible package; use "Unknown" when it cannot be determined.
 - "package_quantity" must contain only the exact net quantity visibly printed on the package, including its unit. Return null when it cannot be read confidently.
 - Never infer pack size from product name, serving size, or prior knowledge.
-- Keep user_specific_summary as an empty string when the profile does not contain relevant information.
+- Prefer specific categories such as namkeen, curd, paneer or lassi when printed.
 
 Return data matching the supplied JSON schema.
 `;
@@ -373,7 +355,7 @@ Return data matching the supplied JSON schema.
     const readLabel = async (payload, fallback = false) => {
       const key = fallback ? fallbackKey : apiKey;
       const endpoint = fallback ? "https://api.openai.com/v1/chat/completions" : "https://api.groq.com/openai/v1/chat/completions";
-      if (!key) return { response: { ok: false, status: 503 }, result: {}, data: null };
+      if (!key || remaining() < 500) return { response: { ok: false, status: 503 }, result: {}, data: null };
       const body = { ...payload };
       if (fallback) {
         body.model = fallbackModel;
@@ -384,7 +366,7 @@ Return data matching the supplied JSON schema.
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(fallback ? 15000 : 18000),
+          signal: AbortSignal.timeout(Math.min(remaining() || 1, fallback ? 10000 : 13500)),
         });
         const result = await response.json();
         const parsed = response.ok ? cleanJson(result?.choices?.[0]?.message?.content) : null;
@@ -401,13 +383,19 @@ Return data matching the supplied JSON schema.
     let label = data?.is_food_product ? analyzeLabelColumns(data, data.nutrition) : null;
     const initialPanel = data?.nutrition;
     const evidenceCrop = data?.is_food_product && !prepared.blank ? await cropNutritionPanel(imageBuffer, initialPanel?.panel_box) : null;
-    const evidence = data?.is_food_product && !prepared.blank ? await extractLabelEvidence(evidenceCrop ? Buffer.from(evidenceCrop.split(",")[1], "base64") : imageBuffer) : {basis:null,cells:{},text:""};
+    // Paragraph OCR loses table coordinates. A multi-column panel is
+    // checked by comparing its printed serving ratios instead.
+    const columns = (initialPanel?.columns || []).filter(c => printedBasis(c.heading) !== "percentage");
+    const single = columns.length === 1 && ["per_100g", "per_100ml"].includes(printedBasis(columns[0].heading));
+    const evidence = single && data?.is_food_product && !prepared.blank && remaining() > 4500
+      ? await extractLabelEvidence(evidenceCrop ? Buffer.from(evidenceCrop.split(",")[1], "base64") : imageBuffer, Math.min(4000, remaining() - 2000))
+      : { basis: null, cells: {}, text: "" };
     const crossCheck = inspectEvidence(initialPanel, evidence);
     const massConflict = macroMassConflict(label?.nutrition);
     let retryPanel = null;
     const formatError = response.status === 400 && (result?.error?.code === "json_validate_failed" ||
       /failed to generate json/i.test(result?.error?.message || ""));
-    if (formatError || (response.ok && !data) || label?.nutrition_validation.status === "needs_verification" || (!response.ok && fallbackKey && fallbackModel) || crossCheck.conflicts.length > 0 || massConflict || (prepared.changed && data?.is_food_product && !label?.nutrition_score?.grade)) {
+    if (formatError || (response.ok && !data) || label?.nutrition_validation.status === "needs_verification" || (!response.ok && fallbackKey && fallbackModel) || crossCheck.conflicts.length > 0 || massConflict || (data?.is_food_product && !label?.nutrition_score?.grade && label?.nutrition_score?.status !== "not_applicable")) {
       // A second, smaller request reads the nutrition table in isolation. Keep the
       // original analysis if the second transcription also needs verification.
       const crop = evidenceCrop || await cropNutritionPanel(imageBuffer, data?.nutrition?.panel_box);
@@ -455,7 +443,12 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
         const candidate = { ...data, nutrition: { ...recovered.nutrition, panel_box: data.nutrition?.panel_box ?? recovered.nutrition?.panel_box ?? null } };
         if (!candidate.product_category || candidate.product_category === "Unknown") candidate.product_category = recovered.product_category;
         const checked = analyzeLabelColumns(candidate, candidate.nutrition);
-        if (checked.nutrition_validation.status === "extracted" ||
+        const known = result => Object.values(result?.nutrition || {}).filter(Number.isFinite).length;
+        const improves = checked.nutrition_validation.status === "extracted" &&
+          (!label || label.nutrition_validation.status !== "extracted" ||
+           (!label.nutrition_score.grade && (checked.nutrition_score.grade || known(checked) > known(label))) ||
+           (massConflict && !macroMassConflict(checked.nutrition) && known(checked) >= known(label)));
+        if (improves ||
             (!data.nutrition?.columns?.length && candidate.nutrition?.columns?.length)) {
           data = { ...candidate, nutrition_raw_transcription: recovered.nutrition_raw_transcription };
           label = checked;
@@ -519,6 +512,10 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
       data.nutrition_mass_conflict = true;
     }
     Object.assign(data, label);
+    for (const key of label.nutrition_validation.disputed_fields || []) {
+      reconciliation.confidence[key] = "disputed";
+      reconciliation.unresolved.push(key);
+    }
     data.nutrition_confidence = Object.fromEntries(Object.entries(reconciliation.confidence).map(([key,value]) => [key, data.nutrition_mass_conflict && ["total_fat_g","carbohydrates_g","protein_g"].includes(key) ? "disputed" : label.nutrition[key] == null ? (value === "disputed" ? value : "unknown") : value]));
     data.nutrition_crosscheck = {
       checked: reconciliation.conflicts.length > 0 || crossCheck.confirmed.length > 0,
@@ -527,6 +524,15 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
       disputed_fields: [...new Set([...reconciliation.unresolved, ...(data.nutrition_mass_conflict ? ["total_fat_g","carbohydrates_g","protein_g"] : [])])],
       preprocessed: prepared.changed,
     };
+    // A focused retry can replace a panel. Don't claim the original
+    // field confirmations for a different transcript.
+    if (label.nutrition_panel !== initialPanel && !reconciliation.conflicts.length) {
+      data.nutrition_crosscheck.confirmed_fields = [];
+      data.nutrition_crosscheck.checked = false;
+      for (const [key, state] of Object.entries(data.nutrition_confidence)) {
+        if (state === "cross_checked") data.nutrition_confidence[key] = "single_source";
+      }
+    }
     data.transcription_provider = provider;
     data.nutrition_crop_used = nutritionCropUsed;
     data.ingredients_source =

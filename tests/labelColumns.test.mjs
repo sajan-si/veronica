@@ -133,8 +133,14 @@ for (const [name, panel] of Object.entries(corruptPanels)) {
   test("scan-error replay withholds the grade for " + name, () => {
     const result = analyzeLabelColumns(chocolate, panel);
     assert.equal(result.nutrition_score.grade, null);
-    assert.equal(result.nutrition_validation.status, "needs_verification");
-    assert.equal(result.nutrition.energy_kj, null);
+    if (name === "per-serving sugar copied into per-100-g column") {
+      assert.equal(result.nutrition.total_sugar_g, null);
+      assert.equal(result.nutrition.energy_kj, 2160);
+      assert.deepEqual(result.nutrition_validation.disputed_fields, ["total_sugar_g"]);
+    } else {
+      assert.equal(result.nutrition_validation.status, "needs_verification");
+      assert.equal(result.nutrition.energy_kj, null);
+    }
     assert.ok(result.nutrition_validation.message);
   });
 }

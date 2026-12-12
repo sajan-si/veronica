@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 
 async function loadHandler() {
-  const source = await readFile(new URL('../pages/api/scanBarcode/[barcode].js', import.meta.url), 'utf8');
-  return (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
+  return (await import("../pages/api/scanBarcode/[barcode].js")).default;
 }
 
 async function invoke(handler, barcode, method = 'GET') {

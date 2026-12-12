@@ -82,7 +82,7 @@ function nutritionToProductShape(nutrition) {
   };
 }
 
-async function analyzeWithGroq(apiKey, product, profile) {
+async function analyzeWithGroq(apiKey, product) {
   const prompt = `
 You are Veronica, a food-product nutrition and ingredient analyst.
 
@@ -96,19 +96,13 @@ Consider sugar, saturated fat, sodium, protein, fiber, calories, ingredients, ad
 
 For harmful_ingredients, list only ingredients or nutritional characteristics that are actually supported by the supplied product data. Explain the possible concern briefly. Return an empty array when nothing significant is supported.
 
-For user_specific_summary, use diseases, allergies, and dietary preferences only as context and avoid medical diagnosis. If the profile is empty, return an empty string.
+Always return an empty user_specific_summary. Do not include numeric nutrition claims in summaries.
 
 For ingredient_explanations, explain only additives, preservatives, sweeteners, colors, emulsifiers, flavor enhancers, or other notable ingredients actually present in the supplied ingredient list. Keep each explanation to one short sentence. Return an empty array when there are no notable ingredients.
 
 PRODUCT DATA:
 ${JSON.stringify(product)}
 
-USER PROFILE:
-${JSON.stringify({
-    diseases: profile?.diseases || "",
-    allergies: profile?.allergies || "",
-    dietaryPreferences: profile?.dietaryPreferences || "",
-  })}
 `;
 
   const groqResponse = await fetch(
@@ -175,7 +169,7 @@ export default async function handler(req, res) {
   const apiKey = process.env.GROQ_API_KEY;
 
   try {
-    const { product, profile, quick } = req.body || {};
+    const { product, quick } = req.body || {};
     const quickResponse = quick === true;
 
     if (!product) {
@@ -185,6 +179,8 @@ export default async function handler(req, res) {
       });
     }
 
+    const catalogue = product.catalogue === "india_label";
+    const source = catalogue ? "india_label" : "open_food_facts";
     const enrichmentNeed = needsWebEnrichment(product);
     const offValidation = validateBarcodeNutrition(product);
     let webEnrichment = null;
@@ -229,18 +225,18 @@ export default async function handler(req, res) {
       ...product,
       quantity: effectiveQuantity,
       ingredients: ingredients.length ? ingredients.join(", ") : "Unknown",
-      nutrients_per_100g: nutritionToProductShape(offNutrition),
+      [offNutrition.label_basis === "per_100ml" ? "nutrients_per_100ml" : "nutrients_per_100g"]: nutritionToProductShape(offNutrition),
       data_provenance: {
         ingredients: useWebIngredients
           ? "web_verified"
           : offIngredients.length
-          ? "open_food_facts"
+          ? source
           : "unavailable",
         nutrition: offValidation.status === "verified" && nutritionCount(offNutrition) >= 3
-          ? "open_food_facts"
+          ? source
           : "unavailable",
         quantity: !isUnknown(product.quantity)
-          ? "open_food_facts"
+          ? source
           : webEnrichment?.pack_size_verified
           ? "web_verified"
           : "unavailable",
@@ -251,22 +247,22 @@ export default async function handler(req, res) {
       ? "Nutrition facts and the calculated grade are ready. Additional ingredient insights are loading."
       : "Product nutrition is shown below. AI explanation is unavailable.", harmful_ingredients: [], ingredient_explanations: [], user_specific_summary: "" };
     if (!quickResponse && apiKey) {
-      try { data = await analyzeWithGroq(apiKey, effectiveProduct, profile); }
+      try { data = await analyzeWithGroq(apiKey, effectiveProduct); }
       catch (error) { console.warn("Optional product explanation unavailable:", error?.message); }
     }
 
     const ingredientSource = useWebIngredients
       ? "web_verified"
       : offIngredients.length
-      ? "open_food_facts"
+      ? source
       : "unavailable";
 
     const nutritionSource = offValidation.status === "verified" && nutritionCount(offNutrition) >= 3
-      ? "open_food_facts"
+      ? source
       : "unavailable";
 
     const quantitySource = !isUnknown(product.quantity)
-      ? "open_food_facts"
+      ? source
       : webEnrichment?.pack_size_verified
       ? "web_verified"
       : "unavailable";
@@ -282,6 +278,8 @@ export default async function handler(req, res) {
       data: {
         ...data,
         barcode: product.barcode || null,
+        product_name: product.product_name || null,
+        reviewed: product.reviewed || null,
         analysis_pending: quickResponse && Boolean(apiKey),
         product_category:
           product.categories ||
@@ -292,18 +290,19 @@ export default async function handler(req, res) {
           effectiveQuantity === "Unknown" ? null : effectiveQuantity,
         pack_size_verified:
           quantitySource === "web_verified" ||
-          quantitySource === "open_food_facts",
+          quantitySource === source,
         ingredients,
         allergens: product.allergens || null,
+        traces: product.traces || null,
         ingredients_source: ingredientSource,
-        nutrition: offValidation.nutrition,
+        nutrition: offValidation.status === "verified" ? offValidation.nutrition : {},
         nutrition_source: nutritionSource,
         nutrition_validation: {
           status:
             nutritionSource === "unavailable"
               ? "needs_verification"
               : "verified",
-          message:
+          message: catalogue ? "From a reviewed Indian packet. Check the pack for recipe changes." :
             nutritionSource === "open_food_facts" && offValidation.corrected_fields.length
               ? "Open Food Facts data passed sanity checks after safe corrections derived from its own fields."
               : nutritionSource === "open_food_facts"
@@ -311,7 +310,7 @@ export default async function handler(req, res) {
               : offValidation.issues.length
               ? `Open Food Facts data failed validation: ${offValidation.issues.join("; ")}. Scan the package label to verify.`
               : "Nutrition could not be verified from the barcode database or web fallback.",
-          basis: "per_100g",
+          basis: offNutrition.label_basis,
           issues: offValidation.issues,
           corrected_fields: offValidation.corrected_fields,
         },

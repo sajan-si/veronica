@@ -32,7 +32,6 @@ export default function RootLayout({ children }) {
   const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
   const content = (
-    <UserProfileProvider>
       <html lang="en">
         <body
           className={`${spaceMono.variable} ${geistMono.variable} antialiased`}
@@ -42,11 +41,10 @@ export default function RootLayout({ children }) {
 
           <div className="app-content">
             <ToastContainer />
-            {children}
+            <UserProfileProvider>{children}</UserProfileProvider>
           </div>
         </body>
       </html>
-    </UserProfileProvider>
   );
 
   // Allow Vercel preview builds without Clerk's public key to prerender

@@ -1,10 +1,12 @@
 "use client";
 
-import { explainGrade } from "../../lib/gradeExplanation.mjs";
 import NutritionGrade from "./NutritionGrade";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useUser } from "@clerk/nextjs";
+import { preferenceWarnings } from "@/lib/preferences.mjs";
+import { energyDensityStatus } from "@/lib/energyDensity.mjs";
+import { amountsAt, portionOptions } from "@/lib/portions.mjs";
+import ShoppingTools from "./ShoppingTools";
 import { useUserProfile } from "@/context/UserProfileContext";
 import { formatNutritionValue, nutritionBasisLabel, usableProductImage } from "@/lib/nutritionDisplay.mjs";
 
@@ -39,7 +41,7 @@ async function makePermanentImageData(sourceUrl) {
     const response = await fetch(sourceUrl);
     const blob = await response.blob();
     const bitmap = await createImageBitmap(blob);
-    const maxSize = 1200;
+    const maxSize = 240;
     const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
 
     const canvas = document.createElement("canvas");
@@ -60,25 +62,6 @@ async function makePermanentImageData(sourceUrl) {
     console.error("Could not prepare history image:", error);
     return null;
   }
-}
-
-async function uploadHistoryImage(imageData, folder) {
-  if (!imageData) return null;
-  if (imageData.startsWith("https://")) return imageData;
-
-  const response = await fetch("/api/storage/upload", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ imageData, folder }),
-  });
-
-  const data = await response.json();
-
-  if (!response.ok) {
-    throw new Error(data?.error || "Failed to upload history image");
-  }
-
-  return data?.url || null;
 }
 
 function finite(value) {
@@ -141,6 +124,7 @@ function cleanCategory(value) {
 }
 
 function sourceLabel(value) {
+  if (value === "india_label") return "Indian packet";
   if (value === "package_scan") return "Package scan";
   if (value === "open_food_facts") return "Open Food Facts";
   if (value === "web_verified") return "Verified web";
@@ -148,7 +132,7 @@ function sourceLabel(value) {
 }
 
 function sourceTone(value) {
-  if (value === "package_scan") return "bg-emerald-100 text-emerald-700";
+  if (value === "package_scan" || value === "india_label") return "bg-emerald-100 text-emerald-700";
   if (value === "open_food_facts") return "bg-sky-50 text-sky-700";
   if (value === "web_verified") return "bg-violet-50 text-violet-700";
   return "bg-amber-50 text-amber-700";
@@ -170,12 +154,13 @@ function ingredientPresence(index, total) {
 }
 
 function buildHighlights(aiData) {
-  const nutrition = aiData?.nutrition || {};
+  const unit = portionOptions(aiData)?.unit;
+  const nutrition = amountsAt(aiData,100,unit) || {};
   const items = [];
 
   const protein = finite(nutrition.protein_g);
   const fiber = finite(nutrition.fiber_g);
-  const sugar = finite(nutrition.added_sugar_g ?? nutrition.total_sugar_g);
+  const sugar = finite(nutrition.total_sugar_g);
   const sodium = finite(nutrition.sodium_mg);
   const satFat = finite(nutrition.saturated_fat_g);
 
@@ -204,8 +189,7 @@ export default function ProductSummary({
   imageFrontUrl,
   imageNutritionImage,
 }) {
-  const { user } = useUser();
-  const { profile } = useUserProfile();
+  const { profile, userId, error:profileError, loading:profileLoading } = useUserProfile();
 
   const [error, setError] = useState(null);
   const [alternatives, setAlternatives] = useState([]);
@@ -220,7 +204,7 @@ export default function ProductSummary({
     async function loadAlternatives() {
       // Recommendations are optional; wait until the background enrichment is
       // done so the same product does not trigger duplicate external searches.
-      if (!aiData || aiData.analysis_pending) return;
+      if (!aiData || aiData.analysis_pending || aiData.offline || !navigator.onLine || profileLoading || profileError) return;
       setAlternativesLoading(true);
 
       try {
@@ -253,22 +237,18 @@ export default function ProductSummary({
     return () => {
       cancelled = true;
     };
-  }, [aiData, profile?.allergies, profile?.dietaryPreferences]);
+  }, [aiData, profile?.allergies, profile?.dietaryPreferences, profileLoading, profileError]);
 
   useEffect(() => {
-    if (!user || !aiData) return;
+    if (!userId || !aiData || aiData.offline || !navigator.onLine) return;
 
     if (!historySaveRef.current) {
       // Save the first nutrition result promptly, even if the user leaves
       // before optional AI research finishes. A later update reuses this row.
       historySaveRef.current = (async () => {
-        const [frontImageData, nutritionImageData] = await Promise.all([
+        const [permanentFrontUrl, permanentNutritionUrl] = await Promise.all([
           makePermanentImageData(imageFrontUrl),
           makePermanentImageData(imageNutritionImage),
-        ]);
-        const [permanentFrontUrl, permanentNutritionUrl] = await Promise.all([
-          uploadHistoryImage(frontImageData, "history-front"),
-          uploadHistoryImage(nutritionImageData, "history-label"),
         ]);
         const response = await fetch("/api/previousSearches/products", {
           method: "POST",
@@ -302,7 +282,7 @@ export default function ProductSummary({
         if (!response.ok) throw new Error("Failed to update saved analysis");
       }).catch((err) => setError(err?.message || "Failed to update saved analysis"));
     }
-  }, [aiData, imageFrontUrl, imageNutritionImage, productName, user]);
+  }, [aiData, imageFrontUrl, imageNutritionImage, productName, userId]);
 
   const visibleIngredients = useMemo(
     () => (Array.isArray(aiData?.ingredients) ? aiData.ingredients.filter(Boolean) : []),
@@ -326,37 +306,10 @@ export default function ProductSummary({
   const grade = score?.grade || null;
   const gradeColor = { A: "bg-emerald-700", B: "bg-lime-700", C: "bg-amber-700", D: "bg-orange-700", E: "bg-red-700" }[grade] || "bg-slate-600";
 
-  const allergies = String(profile?.allergies || "")
-    .split(/[,;]+/)
-    .map((item) => item.trim().toLowerCase())
-    .filter(Boolean);
-
-  const ingredientText = [visibleIngredients.join(" "), aiData.allergens || ""].join(" ").toLowerCase();
-  const allergyPatterns = {
-    milk: /milk|whey|casein|lactose/, peanut: /peanut|groundnut/,
-    peanuts: /peanut|groundnut/, nuts: /almond|cashew|walnut|hazelnut|pistachio|nuts?/,
-    egg: /egg|albumin/, soy: /soy|soya/, gluten: /wheat|barley|rye|malt|gluten/,
-    fish: /fish|anchovy|tuna|salmon/, shellfish: /shrimp|prawn|crab|lobster|shellfish/,
-  };
-  const allergyWarnings = allergies.filter(item => allergyPatterns[item]?.test(ingredientText) || ingredientText.includes(item));
-
-  const dietaryPreferences = String(profile?.dietaryPreferences || "").toLowerCase();
-  const dietaryWarnings = [];
-
-  if (
-    dietaryPreferences.includes("vegan") &&
-    /(milk|whey|casein|gelatin|egg|honey|meat|chicken|fish)/i.test(ingredientText)
-  ) {
-    dietaryWarnings.push("Possible non-vegan ingredient");
-  }
-
-  if (
-    /\bvegetarian\b/.test(dietaryPreferences) && !/\bnon[- ]vegetarian\b/.test(dietaryPreferences) &&
-    /(gelatin|meat|chicken|beef|pork|fish|anchovy)/i.test(ingredientText)
-  ) {
-    dietaryWarnings.push("Possible non-vegetarian ingredient");
-  }
-
+  const warnings = preferenceWarnings(aiData,profile);
+  const base = portionOptions(aiData);
+  const standard = base && amountsAt(aiData,100,base.unit);
+  const energyStatus = energyDensityStatus(nutrition,score?.category);
   const visibleName = [productName, aiData.product_name].find(
     (name) => typeof name === "string" && name.trim() && !/^unknown(?: product)?$/i.test(name.trim()),
   );
@@ -426,31 +379,28 @@ export default function ProductSummary({
               </p>
             )}
 
+            {aiData.reviewed && <p className="mt-2 text-xs">Indian catalogue · Label reviewed {aiData.reviewed}. Check the pack for recipe changes.</p>}
             <NutritionGrade score={score} product={aiData} name={visibleName} />
-            {aiData.nutrition_crosscheck && (
-              <p className="mt-2 text-xs text-slate-600">
-                {aiData.nutrition_crosscheck.disputed_fields?.length ? "Some nutrient readings disagreed or failed consistency checks and were excluded from the calculation." : aiData.nutrition_crosscheck.checked ? "Some nutrient values were cross-checked by independent OCR." : "Nutrition values are from a single transcription; independent OCR could not confirm them."}
+            {aiData.nutrition_crosscheck?.disputed_fields?.length > 0 && (
+              <p className="my-2 text-xs text-amber-900">We left out conflicting values and kept the readable ones.</p>
+            )}
+            {aiData.nutrition_validation?.status === "needs_verification" && (
+              <p role="status" className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                {aiData.nutrition_panel ? "For a grade, take a closer photo of the nutrition panel including its heading." : "Scan the nutrition panel for more reliable information."}
               </p>
             )}
-
-            {aiData.nutrition_validation?.status === "needs_verification" && (
-              <div className="mt-3 rounded-xl bg-amber-50 px-3 py-3">
-                <p className="text-xs font-semibold text-amber-900">
-                  Nutrition reading needs a check
-                </p>
-                <p className="mt-1 text-[10px] leading-4 text-amber-700">
-                  {aiData.nutrition_panel ? "Veronica couldn’t confirm the nutrition amounts. Try a close-up of just the nutrition panel with its heading visible." : "Scan the package label to verify the nutrition values."}
-                </p>
-                {aiData.nutrition_validation.message && (
-                  <details className="mt-2 text-xs"><summary>Show validation details</summary>
-                    <p>{aiData.nutrition_validation.message}</p>
-                  </details>
-                )}
-              </div>
-            )}
-
-            {aiData.nutrition_validation?.status === "user_checked" && (
-              <p className="mt-2 text-xs text-emerald-800">Calculated from the column you checked.</p>
+            <ShoppingTools product={aiData} name={visibleName}/>
+            {profileError && <p className="mt-3 text-sm" role="alert">{profileError}</p>}
+            {(warnings.hasPreferences || warnings.contains || warnings.traces) && (
+              <section className="mt-4 space-y-1 rounded-2xl bg-amber-50 p-4 text-xs leading-5 text-amber-950">
+                <h3 className="font-bold">{warnings.hasPreferences ? "Checks for " + (profile.name || "your profile") : "Allergen information"}</h3>
+                {warnings.direct.length > 0 && <p className="font-bold text-red-800">Possible ingredient match - {warnings.direct.join(", ")}</p>}
+                {warnings.possible.length > 0 && <p className="font-bold text-red-800">Possible traces - {warnings.possible.join(", ")}</p>}
+                {warnings.dietary.map(value => <p className="font-bold" key={value}>{value}</p>)}
+                <p><strong>Declaration</strong> · {warnings.contains || "Unavailable"}</p>
+                <p><strong>Possible traces</strong> · {warnings.traces || "Unknown"}</p>
+                <p>Check the original packet. Missing warnings cannot confirm safety.</p>
+              </section>
             )}
 
             {topNutrition.some(([, , value]) => finite(value) != null) && <div className="mt-5">
@@ -470,7 +420,7 @@ export default function ProductSummary({
 
               <div className="mt-3 grid grid-cols-2 gap-2">
                 {topNutrition.map(([label, key, value, unit]) => {
-                  const status = statusFor(key, value);
+                  const status = key === "calories" || key === "energy_kj" ? energyStatus : statusFor(key, standard?.[key]);
 
                   return (
                     <div
@@ -482,9 +432,9 @@ export default function ProductSummary({
                           {label}
                         </p>
 
-                        {key !== "calories" && key !== "energy_kj" && (
+                        {status && value != null && standard && (
                           <span
-                            className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold uppercase ${toneBadge[status.tone]}`}
+                            title={status.description || "Per 100 " + base.unit} className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold uppercase ${toneBadge[status.tone]}`}
                           >
                             {status.label}
                           </span>
@@ -503,6 +453,7 @@ export default function ProductSummary({
             </div>}
 
 
+            {standard && <p className="mt-2 text-[11px] text-slate-600">Veronica compares nutrient levels per 100 {base.unit}. These indicators are separate from the grade.</p>}
             {highlights.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
                 {highlights.map((item, index) => (
@@ -519,39 +470,6 @@ export default function ProductSummary({
                     {item.text}
                   </span>
                 ))}
-              </div>
-            )}
-
-            <p className="mt-3 text-[13px] leading-5 text-slate-700 sm:text-sm sm:leading-6">
-              {aiData.nutrition_panel
-                ? (aiData.nutrition_validation?.status === "needs_verification"
-                  ? null
-                  : explainGrade(score))
-                : aiData.summary || "No summary was returned."}
-            </p>
-
-            {(allergies.length > 0 || /vegan|vegetarian|gluten[- ]?free/.test(dietaryPreferences) || dietaryWarnings.length > 0) && (
-              <div className="mt-4 rounded-2xl bg-amber-50 p-4">
-                <p className="text-xs font-bold text-amber-900">For your profile</p>
-                <p className="mt-1 text-xs text-amber-900">{visibleIngredients.length ? "No detected match does not confirm safety. Check the original ingredient and allergen declaration, including traces." : "Ingredient information is unavailable. Allergy and dietary suitability cannot be assessed."}</p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {allergyWarnings.map((item) => (
-                    <span
-                      key={item}
-                      className="rounded-full bg-rose-100 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700"
-                    >
-                      Possible {item} match
-                    </span>
-                  ))}
-                  {dietaryWarnings.map((item) => (
-                    <span
-                      key={item}
-                      className="rounded-full bg-amber-100 px-2.5 py-1.5 text-[11px] font-semibold text-amber-700"
-                    >
-                      {item}
-                    </span>
-                  ))}
-                </div>
               </div>
             )}
 
@@ -706,7 +624,7 @@ export default function ProductSummary({
                             </div>
 
                             <span
-                              className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${badgeClass}`}
+                              title={status.description || "Per 100 " + base.unit} className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${badgeClass}`}
                             >
                               {label}
                             </span>

@@ -1,36 +1,14 @@
-// export default async function handler(req, res) {
-//   const { barcode } = req.query;
+import { findIndianProduct } from "../../../lib/indiaCatalogue.mjs";
 
-//   if (!barcode) {
-//     return res.status(400).json({ error: "Barcode is required" });
-//   }
-
-//   try {
-//     const response = await fetch(
-//       `https://world.openfoodfacts.org/api/v2/product/${barcode}.json`
-//     );
-
-//     if (!response.ok) {
-//       const errorText = await response.text();
-//       console.error("API Error Response:", errorText);
-//       throw new Error(
-//         `Failed to fetch data from OpenFoodFacts: ${response.statusText}`
-//       );
-//     }
-
-//     const data = await response.json();
-
-//     if (data.status === 1 && data.product) {
-//       res.status(200).json({ success: true, data });
-//       console.log(data, "product data from openfoodfacts");
-//     } else {
-//       res.status(404).json({ success: false, error: "Product not found" });
-//     }
-//   } catch (error) {
-//     console.error("Error fetching product details:", error);
-//     res.status(500).json({ error: "Internal Server Error" });
-//   }
-// }
+// Treat legacy suffixes as volume only with an explicit declaration.
+function nutrients(product) {
+  const entries = Object.entries(product.nutriments || {});
+  const volume = entries.filter(([key]) => key.endsWith("_100ml"));
+  const byVolume = volume.length || /^100\s*ml$/i.test(product.nutrition_data_per || "");
+  const rows = volume.length ? volume : entries.filter(([key]) => key.endsWith("_100g"));
+  return {[byVolume ? "nutrients_per_100ml" : "nutrients_per_100g"]:
+    Object.fromEntries(rows.map(([key, value]) => [key.replace(/_100(?:g|ml)$/, ""), value]))};
+}
 
 const cleanFoodData = (product) => ({
   barcode: product.code || "Unknown",
@@ -50,11 +28,7 @@ const cleanFoodData = (product) => ({
   serving_quantity: product.serving_quantity || "Unknown",
   serving_quantity_unit: product.serving_quantity_unit || "Unknown",
 
-  nutrients_per_100g: Object.fromEntries(
-    Object.entries(product.nutriments || {})
-      .filter(([key]) => key.endsWith("_100g"))
-      .map(([key, value]) => [key.replace("_100g", ""), value])
-  ),
+  ...nutrients(product),
 
   nutrient_levels: product.nutrient_levels || "Unknown",
   nutriscore_grade:
@@ -70,8 +44,8 @@ const cleanFoodData = (product) => ({
   ingredients:
     product.ingredients_text || product.ingredients_text_en || "Unknown",
   allergens:
-    product.allergens_from_ingredients || product.allergens || "Unknown",
-  traces: product.traces || "Unknown",
+    [product.allergens, product.allergens_from_ingredients, product.allergens_tags?.join(", ")].filter(Boolean).join(", ") || null,
+  traces: product.traces || product.traces_tags?.join(", ") || null,
   nova_group: product.nova_groups_tags
     ? product.nova_groups_tags[0]
     : "Unknown",
@@ -98,12 +72,15 @@ export default async function handler(req, res) {
     return res.status(400).json({ success: false, error: "Enter a valid product barcode (8–14 digits)." });
   }
 
+  const local = findIndianProduct(barcode);
+  if (local) return res.status(200).json({success:true, data:local});
+
   try {
     const response = await fetch(
       `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`,
       {
         headers: {
-          "User-Agent": "Veronica/0.1 (https://github.com/sajanmaurya/veronica)",
+          "User-Agent": "Veronica/0.1 (https://github.com/sajan-si/veronica)",
           Accept: "application/json",
         },
         signal: AbortSignal.timeout(12000),
@@ -126,7 +103,10 @@ export default async function handler(req, res) {
     }
 
     if (response.ok && data.status === 1 && data.product) {
-      const cleanedData = cleanFoodData(data.product);
+      if (data.product.code && String(data.product.code) !== barcode) {
+        return res.status(502).json({success:false, error:"The returned product code did not match."});
+      }
+      const cleanedData = cleanFoodData({...data.product, code:barcode});
       console.log("Open Food Facts product retrieved:", barcode);
       res.status(200).json({ success: true, data: cleanedData });
     } else {
