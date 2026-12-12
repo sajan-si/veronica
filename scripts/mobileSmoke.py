@@ -17,6 +17,8 @@ try:
         page.set_default_timeout(12000)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("response", lambda r: print("HTTP", r.status, r.url[:120]) if r.status >= 400 else None)
+        page.on("pageerror", lambda error: print("Browser error", str(error)[:320]))
         base = "http://localhost:3410"
         page.route("**/api/alternatives", lambda r: r.fulfill(json={"success":True,"data":{"alternatives":[]}}))
         page.goto(base + "/dashboard/BarcodeScanning", wait_until="networkidle")
