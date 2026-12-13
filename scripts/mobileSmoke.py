@@ -25,6 +25,25 @@ try:
         base = "http://localhost:3410"
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base + "/") else r.abort())
         page.route("**/api/alternatives", lambda r: r.fulfill(json={"success":True,"data":{"alternatives":[]}}))
+        # The standalone demo must work after the HTML loads with no services.
+        demo = browser.new_page(viewport={"width": 375, "height": 812})
+        demo.on("pageerror", lambda error: errors.append(str(error)))
+        demo.goto(base + "/demo.html")
+        demo.context.set_offline(True)
+        assert demo.locator("td").nth(2).inner_text() == "7.54 g"
+        demo.get_by_role("button", name="Standard").click()
+        assert demo.locator("td").nth(2).inner_text() == "37.7 g"
+        assert demo.locator("#verdict").inner_text() == "Why grade E?"
+        demo.get_by_role("button", name="Milk Chocolate", exact=True).click()
+        demo.get_by_role("button", name="Whole pack").click()
+        assert demo.locator("td").nth(2).inner_text() == "29.38 g"
+        demo.get_by_role("button", name="Frontier Butter Kaju Biscuits").click()
+        assert "withheld" in demo.locator("#verdict").inner_text()
+        assert demo.locator("td").nth(3).inner_text() == "Unknown"
+        assert demo.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        demo.close()
+        print("Offline label demo and all portion controls passed.")
+
         # Simulate a slow vision response. Even when an upstream request
         # ignores cancellation, its result must not replace the new photo.
         page.goto(base + "/dashboard/ImageUpload", wait_until="networkidle")

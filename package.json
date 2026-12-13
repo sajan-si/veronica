@@ -2,7 +2,9 @@
   "name": "veronica",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "scripts": {
+    "demo": "node scripts/demo.mjs",
     "dev": "next dev",
     "build": "prisma generate && next build",
     "db:deploy": "prisma migrate deploy",

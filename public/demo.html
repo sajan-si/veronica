@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Veronica · Explore a food label</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; color: #0c3242; background: #eff6f4; font: 16px/1.5 system-ui, sans-serif }
+    main { max-width: 1064px; padding: 30px 32px; margin: auto }
+    header, footer, .choice, .basis, .scale, .brand { display: flex; align-items: center; gap: 8px }
+    header, footer { justify-content: space-between; gap: 16px }
+    header { padding-bottom: 18px; border-bottom: 1px solid #c6d9d4 }
+    .brand { font-size: 21px; font-weight: 800; letter-spacing: -.8px }
+    .mark { background: #07695e; color: white; border-radius: 12px 12px 12px 2px; width: 34px; line-height: 34px; text-align: center }
+    .tag, #code, .eyebrow { font: 600 12px/1.4 ui-monospace, monospace; text-transform: uppercase; letter-spacing: .1em }
+    .tag, a { color: #096357 }
+    h1, h2, p { margin: 0 }
+    h1 { font-size: clamp(30px, 4vw, 46px); line-height: 1.1; letter-spacing: -.045em; margin: 26px 0 10px }
+    h2 { letter-spacing: -.025em; font-size: 24px; line-height: 1.2 }
+    .intro, footer { color: #45636a }
+    .choice { margin: 22px 0 14px; flex-wrap: wrap }
+    button { cursor: pointer; min-height: 44px; padding: 10px 16px; color: inherit; background: #fff;
+      border: 1px solid #cddedb; font: 600 15px/1.3 system-ui, sans-serif; border-radius: 12px }
+    button:hover { border-color: #057367 }
+    button[aria-pressed="true"] { color: white; background: #09695c; border-color: #09695c }
+    :focus-visible { outline: 3px solid #347ee0; outline-offset: 3px }
+    .report { display: grid; grid-template-columns: .86fr 1.14fr; gap: 16px }
+    section { border-radius: 24px; padding: 28px; min-width: 0 }
+    .explain { background: linear-gradient(135deg, #0b3442, #0d4548); color: #fff; display: flex; flex-direction: column }
+    .eyebrow { color: #94e7ca; margin-bottom: 16px }
+    #name { font-size: clamp(26px, 3.2vw, 33px) }
+    #code { color: #bedbd9; margin-top: 7px; letter-spacing: .04em }
+    .scale { margin: 26px 0; gap: 6px }
+    .scale span { flex: 1; background: #ffffff10; border-radius: 9px; text-align: center; padding: 8px 0; color: #cae1df; font-size: 21px; font-weight: 700 }
+    .scale .active { background: #ffae93; color: #541d0d; font-size: 28px; box-shadow: 0 0 0 2px #ffae93 }
+    .scale .possible { color: #fff; outline: 1px dashed #9ecac2 }
+    #verdict { font-size: 19px; font-weight: 700 }
+    #reason { color: #dcf1eb; margin: 8px 0 18px }
+    #unknown { color: #c7e4df; margin-top: auto; border-top: 1px solid #ffffff40; padding-top: 16px; font-size: 14px }
+    .facts { background: #fff; border: 1px solid #d9e6e4 }
+    .basis { margin: 18px 0 12px; background: #edf4f2; border-radius: 14px; padding: 4px; gap: 2px }
+    .basis button { flex: 1; padding: 6px 4px; background: transparent; border: 0; font-size: 14px }
+    .basis button[aria-pressed="true"] { color: #075e52; background: white; box-shadow: 0 2px 6px #003a3220 }
+    .basis small { display: block; font-size: 13px; font-weight: 500 }
+    table { width: 100%; border-collapse: collapse }
+    th, td { padding: 10px 0; border-bottom: 1px solid #e4ecea; text-align: left }
+    th { font-weight: 450 }
+    td { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700 }
+    tr:last-child > * { border-bottom: 0; padding-bottom: 0 }
+    footer { margin-top: 18px; font-size: 14px; flex-wrap: wrap }
+    a { font-weight: 650; text-underline-offset: 3px }
+    @media (max-width: 760px) {
+      main { padding: 18px 14px }
+      .report { grid-template-columns: 1fr }
+      section { padding: 21px }
+      .choice button { flex: 1 0 42%; padding: 10px 5px; font-size: 14px }
+      .tag { font-size: 10px; text-align: right }
+      .scale { margin: 18px 0 }
+      .basis button { font-size: 13px }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true">V</span>Veronica</div>
+    <span class="tag">Offline demo</span>
+  </header>
+  <h1>Explore a food label</h1>
+  <p class="intro">Pick a packet and change the portion. The amounts change, but the grade stays the same.</p>
+  <noscript>Enable JavaScript to switch between labels, or run npm run demo in the project folder.</noscript>
+  <div id="products" class="choice" role="group" aria-label="Choose a packet"></div>
+  <div class="report">
+    <section class="explain" aria-labelledby="name" aria-live="polite" aria-atomic="true">
+      <p class="eyebrow">Grade per 100 g</p>
+      <h2 id="name"></h2>
+      <p id="code"></p>
+      <div class="scale" aria-hidden="true"><span>A</span><span>B</span><span>C</span><span>D</span><span>E</span></div>
+      <p id="verdict"></p>
+      <p id="reason"></p>
+      <p id="unknown"></p>
+    </section>
+    <section class="facts" aria-labelledby="heading">
+      <h2 id="heading">Nutrition by portion</h2>
+      <div class="basis" role="group" aria-label="Choose a portion">
+        <button>Serving<small></small></button>
+        <button>Standard<small></small></button>
+        <button>Whole pack<small></small></button>
+      </div>
+      <table aria-live="polite" aria-atomic="true">
+        <tbody>
+          <tr><th scope="row">Energy</th><td></td></tr>
+          <tr><th scope="row">Total sugars</th><td></td></tr>
+          <tr><th scope="row">Added sugars</th><td></td></tr>
+          <tr><th scope="row">Saturated fat</th><td></td></tr>
+          <tr><th scope="row">Protein</th><td></td></tr>
+          <tr><th scope="row">Sodium</th><td></td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+  <footer>
+    <span>Sample labels from India. Check your packet for current values and allergens.</span>
+    <a href="https://github.com/sajan-si/veronica/blob/main/docs/nutrition-scoring.md">How scoring works ↗</a>
+  </footer>
+</main>
+<!-- Refresh the sample block with npm run demo -- --update after reviewing scoring changes. -->
+<script id="samples" type="application/json">[{"barcode":"7622201761561","name":"Composite Chocolate","portions":[{"size":"20 g","amounts":[106.4,10.18,7.54,3.74,1.56,20.8]},{"size":"100 g","amounts":[532,50.9,37.7,18.7,7.8,104]},{"size":"137 g","amounts":[728.84,69.73,51.65,25.62,10.69,142.48]}],"grade":"E","status":"grade_only","min":21,"max":31,"letters":["E"],"missing":["fibreG","eligiblePlantPercent"]},{"barcode":"7622202216831","name":"Milk Chocolate","portions":[{"size":"20 g","amounts":[108.6,11.06,9.18,4.3,1.52,25]},{"size":"100 g","amounts":[543,55.3,45.9,21.5,7.6,125]},{"size":"64 g","amounts":[347.52,35.39,29.38,13.76,4.86,80]}],"grade":"E","status":"grade_only","min":22,"max":32,"letters":["E"],"missing":["fibreG","eligiblePlantPercent"]},{"barcode":"8904111603551","name":"Frontier Butter Kaju Biscuits","portions":[{"size":"50 g","amounts":[254.02,10.04,9.19,null,3.79,113]},{"size":"100 g","amounts":[508.04,20.08,18.38,null,7.58,226]},{"size":"400 g","amounts":[2032.16,80.32,73.52,null,30.32,904]}],"grade":null,"status":"insufficient_data","min":4,"max":24,"letters":["C","D","E"],"missing":["saturatedFatG","fibreG","eligiblePlantPercent"]}]</script>
+<script>
+  const select = selector => document.querySelector(selector);
+  const samples = JSON.parse(select("#samples").textContent);
+  const buttons = document.querySelectorAll(".basis button");
+  const units = ["kcal", "g", "g", "g", "g", "mg"];
+  const names = { fibreG: "fibre", eligiblePlantPercent: "eligible plant percentage", saturatedFatG: "saturated fat" };
+  let product = samples[0];
+  let portion = 0;
+
+  function showAmounts(index) {
+    portion = index;
+    buttons.forEach((button, i) => {
+      button.setAttribute("aria-pressed", i === index);
+      button.querySelector("small").textContent = product.portions[i].size;
+    });
+    const amounts = product.portions[index].amounts;
+    document.querySelectorAll("td").forEach((cell, i) => {
+      cell.textContent = amounts[i] == null ? "Unknown" : amounts[i] + " " + units[i];
+    });
+  }
+
+  function showProduct(item) {
+    product = item;
+    document.querySelectorAll("#products button").forEach((button, i) => {
+      button.setAttribute("aria-pressed", samples[i] === item);
+    });
+    select("#name").textContent = item.name;
+    select("#code").textContent = "Barcode " + item.barcode;
+    document.querySelectorAll(".scale span").forEach(band => {
+      band.classList.toggle("active", item.grade === band.textContent);
+      band.classList.toggle("possible", !item.grade && item.letters.includes(band.textContent));
+    });
+    const range = item.min + "–" + item.max;
+    select("#verdict").textContent = item.grade ? "Why grade " + item.grade + "?" : "Why is the grade withheld?";
+    select("#reason").textContent = item.grade
+      ? "The label gives a range of " + range + " points. Every score in that range falls in grade " + item.grade + "."
+      : "The range of " + range + " points spans grades " + item.letters.join(", ") + ". The missing values could change the result.";
+    select("#unknown").textContent = "Missing from this record — " + item.missing.map(key => names[key] || key).join(", ") + ".";
+    showAmounts(portion);
+  }
+
+  samples.forEach(item => {
+    const button = document.createElement("button");
+    button.textContent = item.name;
+    button.addEventListener("click", () => showProduct(item));
+    select("#products").append(button);
+  });
+  buttons.forEach((button, i) => button.addEventListener("click", () => showAmounts(i)));
+  showProduct(product);
+</script>
+</body>
+</html>
