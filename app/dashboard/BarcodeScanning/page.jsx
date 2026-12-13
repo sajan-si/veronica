@@ -548,6 +548,7 @@ const BarcodeScanning = () => {
                 user_specific_summary: scan.user_specific_summary,
               }
             : {}),
+          catalogue_check: scannedIngredients ? scan.catalogue_check : current.catalogue_check,
           allergens: scan.allergens || current.allergens,
           ingredients: nextIngredients,
           ingredients_source: ingredientsSource,

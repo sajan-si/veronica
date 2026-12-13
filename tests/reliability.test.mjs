@@ -163,3 +163,16 @@ test("reading only one column on retry cannot erase an earlier conflict",()=>{
   assert.ok(retry.nutrition_validation.disputed_fields.includes("sodium_mg"));
   assert.equal(retry.nutrition_score.grade,"E");
 });
+
+test("an exact packet match warns about omissions without changing the scan or its score",async()=>{
+  const {compareLabelIngredients}=await import("../lib/indiaCatalogue.mjs");
+  const ingredients=["Sugar","Milk Solids (20%)","Cocoa Butter","Cocoa Solids","Raisins (9%)",
+    "Cashew Nuts (5%)","Emulsifiers (442, 476)","Flavours (Vanilla)"];
+  const photo={...chocolate, ingredients,package_quantity:"137g"};
+  const copy=structuredClone(photo);
+  assert.deepEqual(compareLabelIngredients("7622201761561",photo).extra,["apricot kernels"]);
+  assert.deepEqual(photo,copy);
+  assert.equal(compareLabelIngredients("7622201761561",{...photo,ingredients:[...ingredients,"Apricot Kernels (3%)"]}),null);
+  assert.equal(compareLabelIngredients("7622202216831",photo),null);
+  assert.equal(compareLabelIngredients("7622202852589",photo),null);
+});

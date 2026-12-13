@@ -42,6 +42,7 @@ function Scan({row,log,busy}) {
       <p className="mt-3 text-xs">Declaration · {warnings.contains || "Unknown"}</p>
       <p className="text-xs">Possible traces · {warnings.traces || "Unknown"}. Check the original label.</p>
       {product.ingredients?.length>0 && <p className="mt-2 text-xs">Ingredients · {String(product.ingredients)}</p>}
+      {product.catalogue_check?.extra?.length>0 && <p className="mt-2 text-sm text-amber-900">Barcode record only · {product.catalogue_check.extra.join(", ")}. Check the printed ingredients.</p>}
       <ShoppingTools product={product} name={row.productName}/>
       {base ? <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event=>{event.preventDefault();log("POST",{id:row.id,portion:Number(portion),unit:base.unit});}}>
         <label className="min-w-0 flex-1 text-xs font-semibold">Amount consumed ({base.unit})

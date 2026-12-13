@@ -389,6 +389,12 @@ export default function ProductSummary({
                 {aiData.nutrition_panel ? "For a grade, take a closer photo of the nutrition panel including its heading." : "Scan the nutrition panel for more reliable information."}
               </p>
             )}
+            {aiData.catalogue_check?.extra?.length>0 && (
+              <p role="status" className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
+                <strong>Check the ingredients.</strong> The barcode record also lists {aiData.catalogue_check.extra.join(", ")}.
+                {" "}The photo scan missed these or the recipe may have changed. Check the packet.
+              </p>
+            )}
             <ShoppingTools product={aiData} name={visibleName}/>
             {profileError && <p className="mt-3 text-sm" role="alert">{profileError}</p>}
             {(warnings.hasPreferences || warnings.contains || warnings.traces) && (

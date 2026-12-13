@@ -1,6 +1,6 @@
 import { analyzeLabelColumns, analyzeLabelRetry, printedBasis } from "@/lib/labelColumns.mjs";
 import { rawLabelSchema, parseRawPanel, macroMassConflict } from "@/lib/rawLabel.mjs";
-import { preprocessLabel, extractLabelEvidence } from "@/lib/labelOcr.mjs";
+import { preprocessLabel, extractLabelEvidence, checkPhotoIngredients } from "@/lib/labelOcr.mjs";
 import { inspectEvidence, reconcileEvidence } from "@/lib/ocrEvidence.mjs";
 
 export const config = {
@@ -305,7 +305,7 @@ IMPORTANT DATA RULES:
 - Do NOT estimate or guess nutrition numbers.
 - If a nutrition value cannot be read confidently, return null.
 - If the package has multiple nutrition panels, use the panel that is clearly associated with the product.
-- "ingredients" should contain only ingredients that can be read from the image.
+- Read all lines of the ingredient list through its final line. Check line wraps and small ingredients between larger ones. Preserve the printed order and only copy visible ingredients.
 - For major ingredients, only provide percentage when the percentage is explicitly visible.
 - Only provide amount_g_per_serving when it is explicitly stated or can be directly calculated from a visible percentage and serving size.
 - Never invent ingredient quantities.
@@ -539,6 +539,8 @@ Re-read the photo and select one printed quantity basis yourself. Prefer a legib
         if (state === "cross_checked") data.nutrition_confidence[key] = "single_source";
       }
     }
+    data.catalogue_check = !prepared.blank && remaining() > 750
+      ? await checkPhotoIngredients(originalBuffer,data) : null;
     data.transcription_provider = provider;
     data.nutrition_crop_used = nutritionCropUsed;
     data.ingredients_source =
