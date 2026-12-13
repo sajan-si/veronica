@@ -47,3 +47,32 @@ test("honour displayed precision without accepting genuinely contradictory salt 
     assert.equal(result.nutrition_score.grade,null);
   }
 });
+
+test("one exact serving follows printed rounding without changing other portions", () => {
+  const result = scan([standard, serving, prepared, rda]);
+  const one = amountsAt(result, 50, "g");
+  assert.equal(one.total_fat_g, 5.4);
+  assert.equal(one.saturated_fat_g, 2);
+  assert.equal(one.carbohydrates_g, 26.6);
+  assert.equal(one.fiber_g, 3.8);
+  assert.equal(amountsAt(result, 100, "g").total_fat_g, 10.7);
+  assert.equal(amountsAt(result, 25, "g").total_fat_g, 2.675);
+  assert.equal(result.nutrition_score.normalized.totalFatG, 10.7);
+  assert.equal(result.nutrition_validation.excludes_preparation, true);
+  assert.equal(scan([standard, serving]).nutrition_validation.excludes_preparation, undefined);
+});
+
+test("conflicting serving values stay hidden even in the serving view", () => {
+  const disputed = scan([standard, {...serving,text:serving.text.replace("5.4","14.4")}]);
+  assert.equal(amountsAt(disputed, 50, "g").total_fat_g, null);
+  const invalid = scan([standard, serving], "45 g");
+  assert.equal(invalid.nutrition_validation.serving_amounts, undefined);
+  assert.equal(amountsAt(invalid, 50, "g"), null);
+});
+
+test("recognize common cereal category spellings without guessing from the milk column", () => {
+  for (const product_category of ["Breakfast cereal","Muesli","Cereal","Granola","Rolled oats","Oats","Unknown"]) {
+    const result = analyzeLabelColumns({product_category},parseRawPanel({serving_size:"50 g",columns:[standard,serving,prepared,rda]}));
+    assert.equal(result.nutrition_score.grade, product_category === "Unknown" ? null : "C");
+  }
+});

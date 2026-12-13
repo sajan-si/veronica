@@ -1,6 +1,6 @@
 """Exercise the local production build without external accounts or model calls."""
 import os
-from base64 import b64encode
+from base64 import b64encode, b64decode
 import subprocess
 from time import sleep
 from playwright.sync_api import sync_playwright
@@ -25,6 +25,54 @@ try:
         base = "http://localhost:3410"
         page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base + "/") else r.abort())
         page.route("**/api/alternatives", lambda r: r.fulfill(json={"success":True,"data":{"alternatives":[]}}))
+        # Simulate a slow vision response. Even when an upstream request
+        # ignores cancellation, its result must not replace the new photo.
+        page.goto(base + "/dashboard/ImageUpload", wait_until="networkidle")
+        page.evaluate("""() => {
+          const original = window.fetch;
+          window.fetch = (url, options) => {
+            if (url !== '/api/analyzeImage') return original(url, options);
+            return new Promise(resolve => {
+              window.finishScan = (name) => resolve(Response.json({success:true, data:{
+                product_name:name, product_category:'Cereals', ingredients:[],
+                nutrition_source:'package_scan',
+                nutrition:{label_basis:'per_100g', serving_size:'50g', calories:386, total_fat_g:10.7},
+                nutrition_validation:{status:'extracted',serving_amounts:{total_fat_g:5.4},excludes_preparation:true}
+              }}));
+              window.photoSignal = options.signal;
+            });
+          };
+        }""")
+        photo = {"name":"label.png", "mimeType":"image/png",
+                 "buffer":b64decode("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAD0lEQVQImWN4hwQYiOMAAIiwLKGsY06FAAAAAElFTkSuQmCC")}
+        choose = page.get_by_label("Choose food label photo")
+        analyze = page.get_by_role("button", name="Analyze label", exact=True)
+        choose.set_input_files(photo)
+        analyze.click()
+        page.wait_for_function("!!window.finishScan")
+        page.evaluate("window.oldScan = window.finishScan")
+        page.get_by_role("button", name="Cancel scan").click()
+        assert page.evaluate("window.photoSignal.aborted")
+        analyze.click()
+        page.wait_for_function("window.oldScan !== window.finishScan")
+        choose.set_input_files({**photo, "name":"replacement.png"})
+        assert page.evaluate("window.photoSignal.aborted")
+        page.evaluate("window.replacedScan = window.finishScan")
+        analyze.click()
+        page.wait_for_function("window.replacedScan !== window.finishScan")
+        page.evaluate("window.finishScan('New cereal')")
+        page.get_by_role("heading", name="New cereal").wait_for()
+        page.evaluate("window.oldScan('Old cereal'); window.replacedScan('Wrong cereal')")
+        page.get_by_text("5.4 g", exact=True).wait_for()
+        page.get_by_text("193 kcal", exact=True).wait_for()
+        page.get_by_role("button", name="Standard", exact=False).click()
+        page.get_by_text("10.7 g", exact=True).wait_for()
+        assert page.get_by_role("heading", name="New cereal").is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.get_by_role("button", name="Scan another label").click()
+        page.get_by_text("Upload from gallery").wait_for()
+        print("Label cancellation, replacement, serving and restart passed.")
+
         page.goto(base + "/dashboard/BarcodeScanning", wait_until="networkidle")
         assert page.url.startswith(base + "/dashboard/"), "Unexpected redirect"
 

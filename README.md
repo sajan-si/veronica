@@ -65,7 +65,13 @@ When Qwen locates a nutrition panel but fails to transcribe it, the API attempts
 
 ### OCR cross-check
 
-Food photos with near-white borders are automatically trimmed before vision transcription. Tesseract reads the same image or the located nutrition crop independently using bundled English data. Its conservative paragraph parser requires an explicit per-100-g/ml heading and printed units. A disagreement triggers a fresh vision read when time permits and only agreement with the OCR evidence can resolve it. Unresolved amounts are removed from scoring, and the API exposes per-field evidence status. The image API allows up to four seconds for this check inside a shared 24-second request budget. On unreadable or unavailable OCR, values remain single-source rather than claiming independent verification. Multi-column layouts and illegible OCR are intentionally not guessed. Real-world camera/vision accuracy still needs production testing.
+Veronica trims near-white margins before transcription. While the vision provider reads the label, Tesseract uses the bundled English data to check the photo independently. The full-photo pass has a four-second limit. A single column with little usable evidence can receive one further close-up pass within the shared 24-second API budget.
+
+Paragraphs require an explicit per-100-g/ml heading and printed units. For tables the app uses OCR word positions to locate one standard heading, including split headings. It requires at least three legible rows and two rows containing side-by-side quantities. Missing cells, ambiguous units, low-confidence numbers and impossible masses provide no evidence. The app skips a table check when positions are unclear.
+
+A disagreement triggers a fresh vision read when time permits. Only agreement with the OCR evidence can correct a disputed value. Unresolved values and their equivalent units are removed from scoring. The app never fills missing numbers from Tesseract alone. Field counts describe agreements on the final panel. They do not measure overall accuracy.
+
+The serving view uses printed rounding for amounts that agree with the standard column. Other quantities scale from the original basis. Prepared mixtures and daily percentages stay separate. Changing the displayed portion leaves the grade unchanged. Cancelling a scan or replacing a photo discards late results in the browser. A request the server has already received may still finish.
 
 ### Reading a nutrition panel
 
@@ -79,7 +85,7 @@ Use identical, consented label photos for Qwen, Tesseract and PaddleOCR, and ret
 ## Release checks
 
 GitHub Actions rehearses the migrations on disposable PostgreSQL and runs the
-tests, lint and production build. The Chromium smoke test at 375 px verifies
-the composite chocolate serving, Hindi switch, side-by-side comparison, cached
+tests, lint and production build. The Chromium smoke test at 375 px covers
+photo cancellation, replacement, portion switching, the composite chocolate serving, Hindi switch, side-by-side comparison, cached
 lookup and offline restart. It uses a synthetic guest configuration. Real-device
 camera, provider quality and authenticated account tests are separate checks.

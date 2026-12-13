@@ -69,3 +69,30 @@ test("successful analysis sends multipart photo without private profile", async 
   assert.equal(result.product_name, "Test Food");
   assert.equal(statuses.length, 2);
 });
+
+test("cancelling before a photo is ready skips the upload", async () => {
+  const controller = new AbortController();
+  const image = new File(["image"], "label.jpg", {type:"image/jpeg"});
+  const call = analyzeFoodLabel(image,null,{
+    signal:controller.signal, fetchImpl:()=>assert.fail("cancelled photo sent"),
+  });
+  controller.abort();
+  await assert.rejects(call,{ name:"AbortError" });
+});
+
+test("cancelling an in-flight scan aborts the request and discards late results", async () => {
+  for (const late of [false,true]) {
+    const controller = new AbortController();
+    const image = new File(["image"], "label.jpg", {type:"image/jpeg"});
+    const call = analyzeFoodLabel(image,null,{
+      signal:controller.signal,
+      fetchImpl:async (_url, {signal})=>{
+        controller.abort();
+        assert.equal(signal.aborted,true);
+        if (!late) throw signal.reason;
+        return Response.json({success:true,data:{product_name:"Wrong photo"}});
+      },
+    });
+    await assert.rejects(call,{name:"AbortError"});
+  }
+});

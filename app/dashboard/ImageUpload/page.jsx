@@ -4,7 +4,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import ProductSummery from "@/app/_components/ProductSummery";
 import { analyzeFoodLabel } from "@/lib/foodLabelUpload.mjs";
-import { useUserProfile } from "@/context/UserProfileContext";
 
 const ImageUpload = () => {
   const [image, setImage] = useState(null);
@@ -22,9 +21,19 @@ const ImageUpload = () => {
   const galleryRef = useRef(null);
   const streamRef = useRef(null);
 
-  const { profile } = useUserProfile();
+  const scanRef = useRef(null);
+  const cameraRequest = useRef(0);
+
+  const cancelScan = () => {
+    scanRef.current?.abort();
+    scanRef.current = null;
+    setUploadStage("");
+    setLoading(false);
+  };
 
   const stopCamera = () => {
+    cameraRequest.current++;
+    setCameraStarting(false);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
 
@@ -45,8 +54,9 @@ const ImageUpload = () => {
     }
 
     setCameraError("");
-    setCameraStarting(true);
     stopCamera();
+    const id = cameraRequest.current;
+    setCameraStarting(true);
 
     try {
       // First request permission so device labels are available.
@@ -56,7 +66,9 @@ const ImageUpload = () => {
       });
       permissionStream.getTracks().forEach((track) => track.stop());
 
+      if (cameraRequest.current !== id) return;
       const devices = await navigator.mediaDevices.enumerateDevices();
+      if (cameraRequest.current !== id) return;
       const videoInputs = devices.filter(
         (device) => device.kind === "videoinput"
       );
@@ -99,6 +111,10 @@ const ImageUpload = () => {
         audio: false,
       });
 
+      if (cameraRequest.current !== id) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
 
       const video = videoRef.current;
@@ -130,8 +146,9 @@ const ImageUpload = () => {
         }
       }
 
-      setCameraActive(true);
+      if (cameraRequest.current === id) setCameraActive(true);
     } catch (error) {
+      if (cameraRequest.current !== id) return;
       console.error("Camera access error:", error);
 
       const messages = {
@@ -153,11 +170,15 @@ const ImageUpload = () => {
       );
       stopCamera();
     } finally {
-      setCameraStarting(false);
+      if (cameraRequest.current === id) setCameraStarting(false);
     }
   };
 
-  useEffect(() => () => stopCamera(), []); // Release camera on navigation.
+  useEffect(() => () => {
+    scanRef.current?.abort();
+    cameraRequest.current++;
+    streamRef.current?.getTracks().forEach(track => track.stop());
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -170,10 +191,7 @@ const ImageUpload = () => {
   const setSelectedImage = (file) => {
     if (!file) return;
 
-    if (preview?.startsWith("blob:")) {
-      URL.revokeObjectURL(preview);
-    }
-
+    cancelScan();
     const nextPreview = URL.createObjectURL(file);
 
     setImage(file);
@@ -258,37 +276,49 @@ const ImageUpload = () => {
   };
 
   const handleSubmit = async () => {
-    if (!image || loading) {
+    if (!image || scanRef.current) {
       if (!image) toast.error("Capture or upload a photo first.");
       return;
     }
     setUploadError("");
+    const scan = new AbortController();
+    scanRef.current = scan;
     setLoading(true);
     try {
-      const result = await analyzeFoodLabel(image, profile, {onStage:setUploadStage});
+      const result = await analyzeFoodLabel(image, null, {
+        signal: scan.signal,
+        onStage: stage => { if (scanRef.current === scan) setUploadStage(stage); },
+      });
+      if (scanRef.current !== scan) return;
       setAiData(result);
       toast.success("Food label analyzed");
     } catch (error) {
+      if (scanRef.current !== scan) return;
       console.error("Food label analysis failed:", error);
       const message = error?.message || "Could not analyze the label. Please try again.";
       setUploadError(message);
       toast.error(message);
     } finally {
-      setUploadStage("");
-      setLoading(false);
+      if (scanRef.current === scan) {
+        scanRef.current = null;
+        setUploadStage("");
+        setLoading(false);
+      }
     }
   };
 
-  const retakePhoto = async () => {
-    if (preview?.startsWith("blob:")) {
-      URL.revokeObjectURL(preview);
-    }
-
+  const resetPhoto = () => {
+    cancelScan();
+    setCameraError("");
     setImage(null);
     setPreview(null);
     setAiData(null);
     setUploadError("");
-    await openCamera();
+  };
+
+  const retakePhoto = () => {
+    resetPhoto();
+    openCamera();
   };
 
   return (
@@ -371,6 +401,7 @@ const ImageUpload = () => {
                 <button
                   type="button"
                   onClick={() => galleryRef.current?.click()}
+                  disabled={capturing}
                   className="liquid-glass-button flex w-full items-center justify-center gap-2 px-5 py-3 text-center"
                 >
                   <span aria-hidden="true">🖼️</span>
@@ -406,8 +437,12 @@ const ImageUpload = () => {
                   className="liquid-glass-button w-full py-4 text-base disabled:pointer-events-none disabled:opacity-50"
                   disabled={loading}
                 >
-                  {loading ? (uploadStage || "Analyzing image…") : "Analyze label"}
+                  <span aria-live="polite">{loading ? (uploadStage || "Analyzing image…") : "Analyze label"}</span>
                 </button>
+                {loading && <button type="button" onClick={cancelScan}
+                  className="w-full py-3 text-sm font-semibold text-slate-800 underline">
+                  Cancel scan
+                </button>}
               </>
             )}
             {uploadError && <p role="alert" className="w-full rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{uploadError}</p>}
@@ -416,6 +451,10 @@ const ImageUpload = () => {
 
         {aiData && (
           <div className="mt-4 w-full max-w-4xl">
+            <button type="button" onClick={resetPhoto}
+              className="liquid-glass-button mb-2 w-full px-4 py-3 text-sm font-bold">
+              Scan another label
+            </button>
             <ProductSummery
               aiData={aiData}
               productName={aiData.product_name || "Unknown product"}

@@ -320,7 +320,9 @@ export default function ProductSummary({
     ["Protein", "protein_g", nutrition.protein_g, "g"],
     ["Sodium", "sodium_mg", nutrition.sodium_mg, "mg"],
     nutrition.energy_kj != null ? ["Energy", "energy_kj", nutrition.energy_kj, "kJ"] : ["Calories", "calories", nutrition.calories, "kcal"],
-  ];
+    ["Saturated fat", "saturated_fat_g", nutrition.saturated_fat_g, "g"],
+    ["Fibre", "fiber_g", nutrition.fiber_g, "g"],
+  ].filter(([, , value]) => finite(value) != null).slice(0, 4);
 
   return (
     <section className="w-full py-2 sm:py-6">
@@ -409,7 +411,7 @@ export default function ProductSummary({
               </section>
             )}
 
-            {topNutrition.some(([, , value]) => finite(value) != null) && <div className="mt-5">
+            {topNutrition.length > 0 && <div className="mt-5">
               <div className="flex items-end justify-between gap-3">
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-[.14em] text-emerald-700">

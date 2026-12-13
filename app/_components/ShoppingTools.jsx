@@ -56,6 +56,8 @@ export default function ShoppingTools({product,name}) {
   ].filter(([,qty])=>qty) : [];
   const chosen = options.find(([id])=>id===view) || options[0];
   const values = chosen && amountsAt(product,chosen[1],base.unit);
+  const prepared = product.nutrition_validation?.excludes_preparation;
+  const count = product.nutrition_crosscheck?.confirmed_fields?.length || 0;
   const label = key => hi ? names[key] : labelFields[key][0];
   function pin(snapshot) {
     setPinned(snapshot);
@@ -74,6 +76,10 @@ export default function ShoppingTools({product,name}) {
       <button className="float-right ml-2 font-bold text-emerald-800 underline" onClick={switchLanguage}>{hi?"English":"हिन्दी"}</button>
       <p className="leading-6">{explain(product.nutrition_score,hi)}</p>
       {values && <>
+        {prepared && <p className="mt-2 rounded-lg bg-emerald-50 p-2 text-xs leading-5 text-emerald-900">
+          {hi ? "यहाँ पैकेट के मूल उत्पाद की मात्रा दिखाई गई है। तैयार मिश्रण शामिल नहीं है।"
+            : "These amounts cover the product as sold. We excluded the prepared mixture."}
+        </p>}
         <div className="mt-3 flex flex-wrap gap-1.5">
           {options.map(([id,qty,title])=><button key={id} onClick={()=>setView(id)} aria-pressed={id===chosen[0]}
             className={"rounded-xl px-2 py-2 text-xs "+(id===chosen[0]?"bg-emerald-800 text-white":"bg-slate-100 text-slate-800")}>{title} · {qty} {base.unit}</button>)}
@@ -83,7 +89,11 @@ export default function ShoppingTools({product,name}) {
             <dt>{label(key)}</dt><dd className="shrink-0 font-bold">{number(values[key],key)}</dd>
           </div>)}
         </dl>
-        <p className="mt-2 text-xs text-slate-600">{hi?"पैक के अनुसार गणना की गई। मात्रा बदलने से ग्रेड नहीं बदलता।":"Calculated from label values. Changing portions keeps the same grade."}</p>
+        <p className="mt-2 text-xs leading-5 text-slate-600">
+          {hi ? "मात्रा बदलने से ग्रेड नहीं बदलता।" : "Changing portions keeps the same grade."}
+          {count > 0 && (hi ? ` दो रीडिंग में ${count} मान एक जैसे मिले।`
+            : ` Two readings agreed on ${count} ${count === 1 ? "value" : "values"} per 100 ${base.unit}.`)}
+        </p>
       </>}
     </div>
     {current && !pinned && <button className="liquid-glass-button w-full px-3 py-3 text-xs font-bold" onClick={()=>pin(current)}>
