@@ -65,10 +65,14 @@ try:
         page.evaluate("window.finishScan('New cereal')")
         page.get_by_role("heading", name="New cereal").wait_for()
         page.evaluate("window.oldScan('Old cereal'); window.replacedScan('Wrong cereal')")
-        page.get_by_text("5.4 g", exact=True).wait_for()
-        page.get_by_text("193 kcal", exact=True).wait_for()
+        # The full details also show standard amounts. Check only the
+        # portion table so a static label cannot satisfy this assertion.
+        portions = page.locator("section[lang] dl")
+        portions.get_by_text("5.4 g", exact=True).wait_for()
+        portions.get_by_text("193 kcal", exact=True).wait_for()
         page.get_by_role("button", name="Standard", exact=False).click()
-        page.get_by_text("10.7 g", exact=True).wait_for()
+        portions.get_by_text("10.7 g", exact=True).wait_for()
+        portions.get_by_text("386 kcal", exact=True).wait_for()
         assert page.get_by_role("heading", name="New cereal").is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.get_by_role("button", name="Scan another label").click()
