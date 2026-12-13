@@ -50,14 +50,16 @@ try:
         choose.set_input_files(photo)
         analyze.click()
         page.wait_for_function("!!window.finishScan")
-        page.evaluate("window.oldScan = window.finishScan")
+        # Return no function to Playwright. A bare assignment evaluates to
+        # the completion callback and can finish the pending scan immediately.
+        page.evaluate("() => { window.oldScan = window.finishScan; }")
         page.get_by_role("button", name="Cancel scan").click()
         assert page.evaluate("window.photoSignal.aborted")
         analyze.click()
         page.wait_for_function("window.oldScan !== window.finishScan")
         choose.set_input_files({**photo, "name":"replacement.png"})
         assert page.evaluate("window.photoSignal.aborted")
-        page.evaluate("window.replacedScan = window.finishScan")
+        page.evaluate("() => { window.replacedScan = window.finishScan; }")
         analyze.click()
         page.wait_for_function("window.replacedScan !== window.finishScan")
         page.evaluate("window.finishScan('New cereal')")
